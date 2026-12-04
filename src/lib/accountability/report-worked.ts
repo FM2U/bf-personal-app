@@ -59,26 +59,52 @@ export function todayBox(n: { reviewed: number; added: number; moved: number; br
 /** A kept Listing row that took the listing in ("Screened and marked Interested"), not a pass. */
 const tookIn = (r: Pick<ActivityRow, "kind" | "text">) => r.kind === "listing" && /^Screened and marked Interested/.test(r.text);
 
+/** One day count with the lines behind it (2026-12-03, Bram: "Check today's counts" on End of day). */
+export type TodayCountDetail = TodayCount & { lines: string[] };
+
+const METHOD_WORD: Record<string, string> = { email: "email", call: "call", meeting: "meeting", video: "video call" };
+
 /**
- * The counts from the day's facts less the rows dropped on End of day (release 4; six since push J): listings reviewed
- * from the hand-entered total, deals added from the kept Listing rows that marked a listing Interested, deals moved
- * from the kept Moved rows on acquisition deals, calls and meetings from the kept Call and Meeting rows, and brokers
- * and outreach from the day's emails and calls (the same rules as the targets) less the dropped ones. `comms` are the
- * day's counted contacts with their row id ("comm:<id>").
+ * The six day counts, each with what is behind it (2026-12-03). The counts from the day's facts less the rows dropped
+ * on End of day (release 4; six since push J): listings reviewed from the hand-entered total, deals added from the kept
+ * Listing rows that marked a listing Interested, deals moved from the kept Moved rows on acquisition deals, calls and
+ * meetings from the kept Call and Meeting rows, and brokers and outreach from the day's emails, calls and meetings less
+ * the dropped ones. `comms` are the day's outgoing contacts with their row id ("comm:<id>").
+ *
+ * Network outreach (Bram, 2026-12-03 10:32 pm): the different people reached that day, not the messages (two emails to
+ * one person count 1), and a broker is not counted here (Brokers contacted is the broker count).
  */
-export function keptBox(i: { kept: readonly ActivityRow[]; dropped: ReadonlySet<string>; comms: readonly { rowId: string; contactId: string | null; broker: boolean; method: string }[]; acquisitionIds: ReadonlySet<string>; reviewed?: number }): TodayCount[] {
+export function keptBoxDetail(i: { kept: readonly ActivityRow[]; dropped: ReadonlySet<string>; comms: readonly { rowId: string; contactId: string | null; broker: boolean; method: string; name?: string | null }[]; acquisitionIds: ReadonlySet<string>; reviewed?: number }): TodayCountDetail[] {
   const isCall = (m: string) => m === "call" || m === "meeting" || m === "video";
   const counted = i.comms.filter((c) => !i.dropped.has(c.rowId) && !!c.contactId && (c.method === "email" || isCall(c.method)));
-  return todayBox({
-    reviewed: i.reviewed ?? 0,
-    added: i.kept.filter(tookIn).length,
-    moved: i.kept.filter((r) => r.kind === "move" && i.acquisitionIds.has(recordOfRow(r)?.id ?? "")).length,
-    brokers: new Set(counted.filter((c) => c.broker).map((c) => c.contactId)).size,
-    // Push K: a calendar event the app saved as a meeting is a kept Meeting row (id "cal:<event id>"), counted here
-    // like a meeting logged by hand.
-    calls: i.kept.filter((r) => r.kind === "call" || r.kind === "meeting").length,
-    outreach: counted.length,
-  });
+  // One line per person: "Mark Reed: email, meeting".
+  const people = (list: typeof counted): string[] => {
+    const by = new Map<string, { name: string; how: string[] }>();
+    for (const c of list) {
+      const p = by.get(c.contactId!) ?? { name: String(c.name ?? "").trim() || "A person on Contacts", how: [] };
+      const w = METHOD_WORD[c.method] ?? c.method;
+      if (!p.how.includes(w)) p.how.push(w);
+      by.set(c.contactId!, p);
+    }
+    return [...by.values()].map((p) => `${p.name}: ${p.how.join(", ")}`);
+  };
+  const named = (r: ActivityRow) => (r.record ? `${partnerName(r.record)}: ${rowWords(r)}` : r.text);
+  const added = i.kept.filter(tookIn);
+  const moved = i.kept.filter((r) => r.kind === "move" && i.acquisitionIds.has(recordOfRow(r)?.id ?? ""));
+  // Push K: a calendar event the app saved as a meeting is a kept Meeting row (id "cal:<event id>"), counted here
+  // like a meeting logged by hand.
+  const calls = i.kept.filter((r) => r.kind === "call" || r.kind === "meeting");
+  const brokers = people(counted.filter((c) => c.broker));
+  const outreach = people(counted.filter((c) => !c.broker));
+  const reviewed = Math.max(0, Math.round(i.reviewed ?? 0));
+  const lines = [i.kept.filter((r) => r.kind === "reviewed").map((r) => r.text), added.map((r) => partnerName(r.record ?? r.text)), moved.map(named), brokers, calls.map((r) => r.text), outreach];
+  const box = todayBox({ reviewed, added: added.length, moved: moved.length, brokers: brokers.length, calls: calls.length, outreach: outreach.length });
+  return box.map((c, n) => ({ ...c, lines: lines[n] }));
+}
+
+/** The six day counts (the numbers of keptBoxDetail). */
+export function keptBox(i: Parameters<typeof keptBoxDetail>[0]): TodayCount[] {
+  return keptBoxDetail(i).map(({ label, value }) => ({ label, value }));
 }
 
 /** The counts after the date in the subject line: the counts above zero, in the box's order, at most three. */

@@ -65,11 +65,19 @@ describe("counting from the facts", () => {
     expect(countIn("listings_screened", facts, "2026-11-02", "2026-11-06").value).toBe(19);
   });
   it("counts brokers once each, emails, calls, and outreach (weekend outreach counts too, 2026-11-09)", () => {
-    expect(countIn("brokers_contacted", facts, "2026-11-02", FRI)).toMatchObject({ value: 2, detail: "Carla Jenkins, Rachel Kim" });
+    // Bram, 2026-12-04: a broker counts once a day and the week is the sum of its days: Carla on Friday, Rachel on
+    // Monday and again on Tuesday.
+    expect(countIn("brokers_contacted", facts, "2026-11-02", FRI)).toMatchObject({ value: 3, detail: "Carla Jenkins, Rachel Kim" });
+    expect(countIn("brokers_contacted", facts, FRI, FRI)).toMatchObject({ value: 1 });
     expect(countIn("emails_sent", facts, FRI, FRI)).toMatchObject({ value: 2 });
     expect(countIn("calls_logged", facts, FRI, FRI)).toMatchObject({ value: 2, detail: "Priya Natarajan, Carla Jenkins" });
     // The email with no person does not count toward outreach; the Sunday email does (Bram, 2026-11-09).
-    expect(countIn("outreach_contacts", facts, "2026-11-01", FRI).value).toBe(6);
+    // Bram, 2026-12-03: people, not messages, and no brokers: Priya and Tom on Friday, the Sunday person.
+    expect(countIn("outreach_contacts", facts, "2026-11-01", FRI).value).toBe(3);
+    // The same person twice on one day counts once; on another day, once more (a week is the sum of its days).
+    const twice: Facts = { ...EMPTY_FACTS, comms: [{ on: FRI, method: "email", contactId: "p1", contactName: "A", broker: false }, { on: FRI, method: "call", contactId: "p1", contactName: "A", broker: false }, { on: WED, method: "email", contactId: "p1", contactName: "A", broker: false }, { on: FRI, method: "email", contactId: "b1", contactName: "B", broker: true }] };
+    expect(countIn("outreach_contacts", twice, FRI, FRI).value).toBe(1);
+    expect(countIn("outreach_contacts", twice, WED, FRI).value).toBe(2);
   });
   it("follow-ups on time as a percent, with the late ones named; 100% when none were due", () => {
     expect(countIn("follow_ups_on_time", facts, "2026-11-02", FRI)).toMatchObject({ value: 67, detail: "2 of 3 · one late: Mark Reed", parts: { done: 3, onTime: 2 } });
@@ -87,7 +95,7 @@ describe("judging: weekday versus weekly, the status mark", () => {
   it("judgeDay on a Wednesday judges the weekday targets only; on Friday every target", () => {
     const wed = judgeDay(targets, facts, WED);
     expect(wed.find((j) => j.name === "Listings screened")).toMatchObject({ value: 4, met: false, judged: true, figure: "4 of 5", line: "Per weekday · target 5 · this week 11 of 15" });
-    expect(wed.find((j) => j.name === "Network outreach")).toMatchObject({ judged: false, value: 6 });
+    expect(wed.find((j) => j.name === "Network outreach")).toMatchObject({ judged: false, value: 3 });
     expect(askedForReason(wed).map((j) => j.name)).toEqual(["Listings screened"]);
     const fri = judgeDay(targets, facts, FRI);
     expect(fri.filter((j) => j.judged)).toHaveLength(6);
@@ -136,7 +144,7 @@ describe("the strip, the figures, Past weeks, Most missed", () => {
     expect(v.figures.map((f) => `${f.label} ${f.value}`)).toEqual(["Today 3 of 5", "This week 19 of 25"]);
     expect(v.mark).toBe("now");
     const w = targetView(byName("Network outreach"), facts, FRI);
-    expect(w.figures.map((f) => `${f.label} ${f.value} ${f.tone}`)).toEqual(["This week 6 of 10 plain", "Last week 1 of 10 missed"]);
+    expect(w.figures.map((f) => `${f.label} ${f.value} ${f.tone}`)).toEqual(["This week 3 of 10 plain", "Last week 1 of 10 missed"]);
     expect(targetView(byName("Network outreach"), facts, FRI, { judgedToday: true }).mark).toBe("missed");
     expect(targetView(byName("Deals moved a stage"), facts, FRI).mark).toBe("met");
   });
@@ -182,15 +190,15 @@ describe("the report's numbers and the email", () => {
   const n = dayNumbers(facts, FRI, waits, 5);
   it("the Today tiles follow the targets (a bar only where a per-weekday target exists)", () => {
     const tiles = todayTiles(n, targets);
-    expect(tiles.map((t) => `${t.label} ${t.value}${t.small ? ` ${t.small}` : ""} ${t.status}`)).toEqual(["Listings screened 3 of 5 missed", "Deals moved 1 neutral", "Next actions done 2 neutral", "Calls 2 neutral", "Emails 2 neutral", "Network outreach 3 missed"]);
-    expect(tiles[5].note).toBe("6 of 10 this week");
+    expect(tiles.map((t) => `${t.label} ${t.value}${t.small ? ` ${t.small}` : ""} ${t.status}`)).toEqual(["Listings screened 3 of 5 missed", "Deals moved 1 neutral", "Next actions done 2 neutral", "Calls 2 neutral", "Emails 2 neutral", "Network outreach 2 missed"]);
+    expect(tiles[5].note).toBe("3 of 10 this week");
     expect(n.waits.map((w) => w.name)).toEqual(["Summit Logistics Group", "Pinecrest Landscaping"]);
   });
   it("the week tiles and the deals bullets", () => {
     const w = weekNumbers(targets, facts, workWeekOf(FRI), waits);
     const last = weekNumbers(targets, facts, { start: "2026-10-26", end: "2026-10-30" }, waits);
     const tiles = weekTiles(w, last);
-    expect(tiles.map((t) => `${t.label} ${t.value}${t.small ? ` ${t.small}` : ""}`)).toEqual(["Targets met 1 of 6", "Deals moved 3", "Listings screened 19", "Network outreach 6 of 10", "Follow-ups on time 67%", "Days waiting on brokers 6.3"]);
+    expect(tiles.map((t) => `${t.label} ${t.value}${t.small ? ` ${t.small}` : ""}`)).toEqual(["Targets met 1 of 6", "Deals moved 3", "Listings screened 19", "Network outreach 3 of 10", "Follow-ups on time 67%", "Days waiting on brokers 6.3"]);
     expect(tiles[0].note).toBe("Missed: Listings, Brokers and 3 more");
     expect(tiles[1].note).toBe("Dalton, Meridian and 1 more");
     expect(tiles[5].note).toBe("3 open waits · Summit 11 days");

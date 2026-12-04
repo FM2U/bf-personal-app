@@ -759,10 +759,14 @@ const TOUCHES: { method: "email" | "call"; subject: (first: string) => string; s
  * the people who have a next follow-up date fill each day (never the overdue or the no-date ones).
  */
 function addOutreachTouches(i: { k: number; today: string; contacts: Record<string, unknown>[]; communications: Record<string, unknown>[]; newId: () => string }) {
-  const counts = (c: Record<string, unknown>) => c.direction !== "incoming" && !c.awaiting_log && !!c.contact_id && ["email", "call", "meeting", "video"].includes(String(c.method));
-  const have = new Map<string, number>();
-  for (const c of i.communications) if (counts(c)) have.set(String(c.occurred_at).slice(0, 10), (have.get(String(c.occurred_at).slice(0, 10)) ?? 0) + 1);
-  const people = i.contacts.filter((c) => c.follow_up_date && String(c.follow_up_date) >= i.today);
+  // Bram, 2026-12-03: outreach counts people, not messages, and never a broker; so each day is filled with different
+  // people who are not brokers.
+  const isBroker = (c: Record<string, unknown> | undefined) => c?.outreach_role === "broker" || c?.second_role === "broker";
+  const brokers = new Set(i.contacts.filter(isBroker).map((c) => String(c.id)));
+  const counts = (c: Record<string, unknown>) => c.direction !== "incoming" && !c.awaiting_log && !!c.contact_id && !brokers.has(String(c.contact_id)) && ["email", "call", "meeting", "video"].includes(String(c.method));
+  const have = new Map<string, Set<string>>();
+  for (const c of i.communications) if (counts(c)) have.set(String(c.occurred_at).slice(0, 10), (have.get(String(c.occurred_at).slice(0, 10)) ?? new Set<string>()).add(String(c.contact_id)));
+  const people = i.contacts.filter((c) => c.follow_up_date && String(c.follow_up_date) >= i.today && !isBroker(c));
   if (!people.length) return;
   const want = new Map<number, number>();
   for (let d = 0; d <= i.k; d++) {
@@ -773,8 +777,13 @@ function addOutreachTouches(i: { k: number; today: string; contacts: Record<stri
   let turn = 0;
   for (const [d, n] of [...want.entries()].sort((a, b) => a[0] - b[0])) {
     const day = addDaysISO(i.today, -d);
-    for (let x = have.get(day) ?? 0; x < n; x++) {
-      const p = people[turn % people.length];
+    const reached = have.get(day) ?? new Set<string>();
+    for (let x = reached.size; x < n; x++) {
+      // The next person not yet reached that day (a second message to the same person would not count).
+      let p = people[turn % people.length];
+      for (let tries = 0; tries < people.length && reached.has(String(p.id)); tries++) p = people[++turn % people.length];
+      if (reached.has(String(p.id))) break;
+      reached.add(String(p.id));
       const t = TOUCHES[turn % TOUCHES.length];
       turn++;
       const first = String(p.name).split(" ")[0];

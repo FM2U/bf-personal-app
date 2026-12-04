@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildTracks, dayWithWeekday, money, nowLine, pickMeta, reportNext } from "./report-v8";
-import { buildSections, sentSections, type ReportData } from "./report-sections";
-import { reportInnerHtml, reportSubject, reportText } from "./report-email";
+import { buildTracks, dayWithWeekday, money, nowLine, pickMeta, pipelineWithWorked, reportNext, type PipelineCol } from "./report-v8";
+import { buildSections, pipelineText, sentSections, type ReportData } from "./report-sections";
+import { pipelineHtml, reportInnerHtml, reportSubject, reportText } from "./report-email";
 import type { PriorityColumns } from "@/lib/work/priorities";
 
 const DAY = "2026-11-17";
@@ -165,5 +165,54 @@ describe("the report's tracks (v8, 2026-11-15)", () => {
     expect(nowLine({})).toBeNull();
     expect(reportNext({ text: "Go or no-go", on: "2026-12-01", movedFrom: "2026-11-20", passed: false })).toEqual({ words: "go or no-go, moved from Nov 20 to Dec 1", amber: true });
     expect(reportNext({ text: "Decide", on: "2026-11-10", movedFrom: null, passed: true })).toEqual({ words: "decide by Nov 10, passed", amber: true });
+  });
+});
+
+describe("the pipeline card with Worked today (Bram, 2026-12-03: option A)", () => {
+  const cols: PipelineCol[] = [
+    { label: "CIM review", added: 6, inStage: 9, today: 0, since: "Saturday" },
+    { label: "Broker + seller calls", added: 5, inStage: 5, today: 0, since: "Saturday" },
+    { label: "Diligence", added: 2, inStage: 4, today: 0, since: "Saturday" },
+    { label: "IOI/LOI", added: 0, inStage: 0, today: 0, since: "Saturday" },
+  ];
+  // Worked today: two deals in Diligence, one in Seller call, one in NDA signed; none changed stage.
+  const withWorked = pipelineWithWorked("acquisition", cols, ["Diligence", "Seller call", "Diligence", "NDA signed", null])!;
+
+  it("counts the records worked on today in the row they sit in, moved or not", () => {
+    expect(withWorked.map((c) => c.worked)).toEqual([1, 1, 2, 0]);
+    // The other figures are untouched.
+    expect(withWorked.map((c) => [c.inStage, c.added])).toEqual(cols.map((c) => [c.inStage, c.added]));
+    expect(pipelineWithWorked("job", null, ["Lead"])).toBeNull();
+    expect(pipelineWithWorked("job", [{ label: "Lead", added: 0, inStage: 2 }, { label: "Applied", added: 1, inStage: 1 }], ["Lead", "Lead", "Offer"])!.map((c) => c.worked)).toEqual([2, 0]);
+  });
+
+  it("draws Stage, Worked today, New this week, In process in that order (Bram, 2026-12-04), numbers only, with the week note under New this week", () => {
+    const html = pipelineHtml(withWorked, "Acquisition", "Saturday");
+    const at = (t: string) => html.indexOf(t);
+    expect(at(">Stage<")).toBeGreaterThan(-1);
+    expect(at(">Stage<")).toBeLessThan(at(">Worked today<"));
+    expect(at(">Worked today<")).toBeLessThan(at(">New this week<"));
+    expect(at(">New this week<")).toBeLessThan(at(">In process<"));
+    expect(html).not.toContain(">Today<");
+    // The Diligence row: 2 worked today, +2 new this week, 4 in process, in that order.
+    const row = html.slice(at("Diligence"), at("IOI/LOI"));
+    const cell = (col: string) => row.slice(row.indexOf(`data-col="${col}"`)).match(/<span[^>]*>([^<]*)<\/span>/)![1];
+    expect([cell("worked"), cell("week"), cell("process")]).toEqual(["2", "+2", "4"]);
+    expect(row.indexOf('data-col="worked"')).toBeLessThan(row.indexOf('data-col="week"'));
+    expect(row.indexOf('data-col="week"')).toBeLessThan(row.indexOf('data-col="process"'));
+    // No bar next to the In process number (the bar was a small table with a colored cell).
+    expect(html).not.toContain("#9ba3c9");
+    expect(html).not.toContain("display:inline-table");
+    // The note is the table's last row, across the first three columns (so it ends under New this week).
+    expect(html).toContain('colspan="3"');
+    expect(html).toContain("This week counts from Saturday.");
+    expect(pipelineText(withWorked)).toBe("Pipeline: CIM review 1 worked today, +6 this week, 9 in process · Broker + seller calls 1 worked today, +5 this week, 5 in process · Diligence 2 worked today, +2 this week, 4 in process · IOI/LOI 0 worked today, 0 this week, 0 in process");
+  });
+
+  it("keeps the card of a report built before 2026-12-03 (Today and This week)", () => {
+    const html = pipelineHtml(cols, "Acquisition", "Saturday");
+    expect(html).toContain(">Today<");
+    expect(html).not.toContain(">Worked today<");
+    expect(pipelineText(cols)).toContain("0 today, +6 this week");
   });
 });

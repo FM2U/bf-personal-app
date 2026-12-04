@@ -26,7 +26,7 @@ export type ReportPick = {
   /** "go or no-go on an LOI by Wed, Nov 25"; amber when moved later or passed. */
   next: { words: string; amber: boolean } | null;
 };
-export type PipelineCol = { label: string; added: number | null; inStage: number | null; /** 2026-11-25: records that reached the column today (missing on reports built before then). */ today?: number; /** 2026-11-25: the day the week's count starts on ("Monday"). */ since?: string };
+export type PipelineCol = { label: string; added: number | null; inStage: number | null; /** 2026-11-25: records that reached the column today (missing on reports built before then). */ today?: number; /** 2026-11-25: the day the week's count starts on ("Monday"). */ since?: string; /** 2026-12-03: open records in the column worked on today (missing on reports built before then). */ worked?: number };
 /** A name as partners see it (Bram, 2026-11-16): the "00 " start of an unnamed listing is left out; it only sorts lists in the app. */
 export function partnerName(name: string): string {
   return name.replace(/^00\s+/, "").trim() || name;
@@ -58,6 +58,21 @@ export const PIPELINE_COLUMNS: Record<"acquisition" | "job" | "consulting", { la
     { label: "Engagement", stages: ["Engagement", "Paid"] },
   ],
 };
+
+/**
+ * The pipeline columns with "Worked today" (Bram, 2026-12-03: option A): the open records sitting in each column that
+ * had at least one kept row in Today's activity that day. `stages` are the stage names of the track's records worked
+ * on today (buildWorked). A record counts in the column it sits in now, whether or not it changed stage.
+ */
+export function pipelineWithWorked(kind: "acquisition" | "job" | "consulting", cols: PipelineCol[] | null, stages: readonly (string | null)[]): PipelineCol[] | null {
+  if (!cols) return cols;
+  const defs = PIPELINE_COLUMNS[kind];
+  return cols.map((c) => {
+    const def = defs.find((d) => d.label === c.label);
+    if (!def || def.screened) return c;
+    return { ...c, worked: stages.filter((s) => !!s && def.stages.includes(s)).length };
+  });
+}
 
 /** "Wed, Nov 25" from YYYY-MM-DD. */
 export function dayWithWeekday(d: string): string {

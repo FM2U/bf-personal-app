@@ -32,10 +32,10 @@ import { DEFAULT_EOD_TIME, eodLong, eodShort, parseTime } from "@/lib/work/setti
 import type { Row } from "@/lib/types";
 import { ownerContactsLite, ownerFinancials, pickOrRead, rowsOf } from "@/lib/work/shared-reads";
 import { loadPriorities, type PrioritiesData } from "@/lib/work/priorities-data";
-import { buildTracks, partnerName } from "@/lib/accountability/report-v8";
+import { buildTracks, partnerName, pipelineWithWorked } from "@/lib/accountability/report-v8";
 import { cleanDrafts, DRAFTS_KEY, type DraftRecord, type ReportDrafts } from "@/lib/accountability/report-drafts";
 import { ACTIVITY_CALENDAR_KEY, ACTIVITY_DROPPED_KEY, cleanCalendarRows, cleanDropped, sortActivity, uniqueIds, type ActivityRow } from "@/lib/accountability/activity";
-import { buildWorked, keptBox, rowsByRecord, rowWords } from "@/lib/accountability/report-worked";
+import { buildWorked, keptBoxDetail, rowsByRecord, rowWords, type TodayCountDetail } from "@/lib/accountability/report-worked";
 import { nextWorkDay } from "@/lib/work-week";
 import { dayTotal, reviewedRows, toEntry, type ReviewedEntry } from "@/lib/accountability/listings-reviewed";
 
@@ -428,6 +428,12 @@ export type EndOfDayPage = {
   reviewed: { total: number; entered: boolean; sources: string[] } | null;
   /** The open deals, jobs and consulting leads Log work can be about. */
   workTargets: { id: string; name: string; track: string }[];
+  /**
+   * "Check today's counts" (Bram, 2026-12-03): the six day counts with the lines behind each, and the open deals, jobs
+   * and leads with nothing recorded today (`isToday`: the page shows today, so a tick can be saved as work now). Null
+   * when the report is not the new layout.
+   */
+  countCheck: { counts: TodayCountDetail[]; quiet: { id: string; name: string; track: string; stage: string | null }[]; isToday: boolean } | null;
   /** Release 4 (2026-11-16): each record worked on today, with its Today line (saved, or empty for the kept rows in plain words). */
   todayLines: { id: string; name: string; track: string; text: string; fallback: string | null; ai: boolean; saved: boolean }[];
   /** What the AI drafts are written from: each record worked on today with its kept rows, and the next working day's actions. */
@@ -588,11 +594,13 @@ export function buildEndOfDay(i: { targets: Target[]; bundle: FactsBundle; row: 
   const worked = i.v8 && i.v8.priorities.ready
     ? buildWorked({ rows: kept, items: bundle.raw.items, projects: i.v8.projects, pipes: { acquisition: bundle.raw.acqId, job: bundle.raw.jobId, consulting: bundle.raw.conId ?? null }, stageById: bundle.raw.stageById, history: bundle.raw.history, columns: i.v8.priorities.columns, ebitda: i.v8.ebitda, revenue: i.v8.revenue, sde: i.v8.sde, day, local, todayText: Object.fromEntries(Object.entries(row.drafts.today).map(([id, n]) => [id, n.text])) })
     : null;
+  // 2026-12-03 (option A): each pipeline card's "Worked today", the open records in the row worked on today.
+  if (tracks && worked) for (const k of ["acquisition", "job", "consulting"] as const) tracks[k].pipeline = pipelineWithWorked(k, tracks[k].pipeline, worked[k].map((w) => w.stage));
   // The gray Today box: the day's counts less the rows dropped (the same rules as the targets).
   const dayComms = bundle.raw.comms
     .filter((c) => local(String(c.occurred_at)) === day && c.direction !== "incoming" && !c.awaiting_log)
-    .map((c) => ({ rowId: commRowId(c), contactId: c.contact_id ? String(c.contact_id) : null, broker: isBrokerPerson(personById.get(String(c.contact_id ?? ""))), method: String(c.method) }));
-  const box = keptBox({
+    .map((c) => ({ rowId: commRowId(c), contactId: c.contact_id ? String(c.contact_id) : null, broker: isBrokerPerson(personById.get(String(c.contact_id ?? ""))), method: String(c.method), name: c.contact_id ? String(personById.get(String(c.contact_id))?.name ?? "") || null : null }));
+  const boxDetail = keptBoxDetail({
     kept,
     dropped: droppedSet,
     // Push K: a calendar meeting on record is one of the day's communications (row id "cal:<event id>").
@@ -600,6 +608,10 @@ export function buildEndOfDay(i: { targets: Target[]; bundle: FactsBundle; row: 
     acquisitionIds: new Set(bundle.raw.items.filter((r) => String(r.pipeline_id) === String(bundle.raw.acqId)).map((r) => String(r.id).toLowerCase())),
     reviewed: i.v8?.reviewed ? dayTotal(i.v8.reviewed, day).total : 0,
   });
+  const box = boxDetail.map(({ label, value }) => ({ label, value }));
+  // 2026-12-03 ("Check today's counts" on End of day): the open deals, jobs and leads with no kept row today.
+  const stageOf = new Map(bundle.raw.items.map((r) => [String(r.id), bundle.raw.stageById[String(r.stage_id)]?.name ?? null]));
+  const quiet = workTargets.filter((t) => !keptByRecord.has(t.id.toLowerCase())).map((t) => ({ ...t, stage: stageOf.get(t.id) ?? null }));
   const workedList = worked ? (["acquisition", "job", "consulting", "startup"] as const).flatMap((k) => worked[k].map((w) => ({ ...w, kind: k, track: trackLabel[k] }))) : [];
   const todayLines = workedList.map((w) => {
     const saved = row.drafts.today[w.id];
@@ -695,6 +707,7 @@ export function buildEndOfDay(i: { targets: Target[]; bundle: FactsBundle; row: 
     activityDropped: row.activityDropped,
     reviewed: i.v8 && i.v8.reviewed ? dayTotal(i.v8.reviewed, day) : null,
     workTargets,
+    countCheck: tracks && worked ? { counts: boxDetail, quiet, isToday: isoToZoned(new Date().toISOString(), i.tz).date === day } : null,
     state: row.status,
     sentAt: row.sentAt,
     sentTime: row.sentAt ? formatInZone(row.sentAt, "h:mm a", i.tz).toLowerCase() : null,

@@ -21,10 +21,10 @@ type Countable = { key: CountKey; label: string; /** "counts ..." on the target 
 export const COUNTABLES: readonly Countable[] = [
   { key: "listings_screened", label: "Listings screened", counts: "Pass or Interested on Screen listings", unit: "count" },
   { key: "passes", label: "Passes", counts: "Pass on Screen listings", unit: "count" },
-  { key: "brokers_contacted", label: "Brokers contacted", counts: "emails sent and calls logged to people with the role Broker, each person once", unit: "count" },
+  { key: "brokers_contacted", label: "Brokers contacted", counts: "people with the role Broker reached by email, call or meeting, each broker once a day", unit: "count" },
   { key: "emails_sent", label: "Emails sent", counts: "emails sent from the app or logged on a person", unit: "count" },
   { key: "calls_logged", label: "Calls logged", counts: "calls, meetings, and video calls logged", unit: "count" },
-  { key: "outreach_contacts", label: "Outreach contacts", counts: "emails sent and calls logged to people, on work days", unit: "count" },
+  { key: "outreach_contacts", label: "Outreach contacts", counts: "different people reached by email, call or meeting each day; brokers are counted under Brokers contacted", unit: "count" },
   { key: "follow_ups_on_time", label: "Follow-ups on time", counts: "outreach follow-ups done on or before their date", unit: "percent" },
   { key: "deals_moved", label: "Deals moved", counts: "stage moves on Deals, Job search and Consulting", unit: "count" },
   { key: "next_actions_done", label: "Next actions done", counts: "next actions marked Done on deals, projects, and opportunities, follow-ups marked Done on Contacts, and tasks checked off on records", unit: "count" },
@@ -143,9 +143,12 @@ export function countIn(key: CountKey, f: Facts, start: string, end: string): Co
       return { value: rows.length, detail: rows.length ? listNames(rows.map((r) => r.name)) : "", names: rows.map((r) => r.name) };
     }
     case "brokers_contacted": {
+      // Bram, 2026-12-04: a broker counts once a day and a week is the sum of its days (the same rule as Network
+      // outreach), so a follow-up with the same broker on another day counts. Before: once in the whole range.
       const rows = f.comms.filter((c) => c.broker && !!c.contactId && isContact(c.method) && inRange(c.on, start, end));
+      const brokerDays = new Set(rows.map((r) => `${r.on}:${r.contactId}`));
       const names = [...new Map(rows.map((r) => [r.contactId!, r.contactName ?? "a broker"])).values()];
-      return { value: names.length, detail: listNames(names), names };
+      return { value: brokerDays.size, detail: listNames(names), names };
     }
     case "emails_sent": {
       const rows = f.comms.filter((c) => c.method === "email" && inRange(c.on, start, end));
@@ -159,9 +162,12 @@ export function countIn(key: CountKey, f: Facts, start: string, end: string): Co
     }
     case "outreach_contacts": {
       // Weekend outreach counts too (Bram, 2026-11-09: weekend work counts toward the coming week).
-      const rows = f.comms.filter((c) => !!c.contactId && isContact(c.method) && inRange(c.on, start, end));
+      // Bram, 2026-12-03: people, not messages (a person counts once a day; a week is the sum of its days), and a
+      // broker is not counted here (Brokers contacted is the broker count).
+      const rows = f.comms.filter((c) => !!c.contactId && !c.broker && isContact(c.method) && inRange(c.on, start, end));
+      const personDays = new Set(rows.map((r) => `${r.on}:${r.contactId}`));
       const names = [...new Set(rows.map((r) => r.contactName ?? "").filter(Boolean))];
-      return { value: rows.length, detail: listNames(names), names };
+      return { value: personDays.size, detail: listNames(names), names };
     }
     case "follow_ups_on_time": {
       const rows = f.followUps.filter((x) => inRange(x.on, start, end));

@@ -302,7 +302,45 @@ const PIPELINE_SUB: Record<string, string> = {
  * under the title saying what each column counts. A report built before then has no Today figure and keeps its two
  * columns. Today and This week are narrow number columns, so the card still fits a phone.
  */
+/**
+ * The pipeline card since 2026-12-03 (Bram: option A; column order and no bars per his markup of 2026-12-04, 9:53 am):
+ * Stage, Worked today (open records in the stage with any kept row in Today's activity that day; a record need not
+ * change stage to count), New this week (reached the stage since the week's first counted day), In process (records in
+ * the stage now). The three numbers are right-aligned and there is no bar. The week note is the table's last row,
+ * ending under the New this week column, so it stays under that column at any width.
+ */
+function pipelineWorkedHtml(cols: readonly PipelineCol[], track: string, weekFrom: string | null): string {
+  const sep = `border-left:1px solid ${H.line};padding-left:8px`;
+  const head = (t: string, extra = "") => `<td style="padding-bottom:10px;vertical-align:bottom;font-size:11px;line-height:16px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;color:${H.faint};${H_FONT}${extra}">${t}</td>`;
+  const num = (text: string, color: string) => `<span style="font-size:16px;font-weight:600;color:${color}">${text}</span>`;
+  const stageName = (label: string) => {
+    const words = escapeHtml(label).split(" ");
+    const keep = (t: string) => `<span style="white-space:nowrap">${t}</span>`;
+    return words.length <= 2 ? keep(words.join(" ")) : `${keep(words.slice(0, -1).join(" "))} ${words[words.length - 1]}`;
+  };
+  const rows = cols
+    .map((c) => {
+      const b = `padding:11px 0;border-top:1px solid ${H.rowLine};${H_FONT}`;
+      const n = c.inStage ?? 0;
+      // No align attribute on the number cells (the report window stacks td[align=right] on a phone).
+      return (
+        `<tr><td style="${b};padding-right:16px;font-size:14.5px;line-height:19px;color:${H.ink}">${stageName(c.label)}</td>` +
+        `<td width="126" data-col="worked" style="${b};${sep};width:126px;padding-right:8px;text-align:right;white-space:nowrap">${c.worked ? num(String(c.worked), H.indigo) : num("0", H.zero)}</td>` +
+        `<td width="130" data-col="week" style="${b};${sep};width:130px;padding-right:8px;text-align:right;white-space:nowrap">${c.added ? num(`+${c.added}`, H.ok) : num("0", H.zero)}</td>` +
+        `<td width="104" data-col="process" style="${b};${sep};width:104px;text-align:right;white-space:nowrap">${n ? num(String(n), H.ink) : num("0", H.zero)}</td></tr>`
+      );
+    })
+    .join("");
+  const heads = `${head("Stage")}${head("Worked today", `;${sep};padding-right:8px;text-align:right;width:126px`)}${head("New this week", `;${sep};padding-right:8px;text-align:right;width:130px`)}${head("In process", `;${sep};text-align:right;width:104px`)}`;
+  const note = weekFrom ? `<tr><td colspan="3" style="padding:17px 8px 0 0;font-size:10px;line-height:15px;color:#a8a29c;text-align:right;${H_FONT}">This week counts from ${escapeHtml(weekFrom)}.</td><td style="font-size:0;line-height:0">&nbsp;</td></tr>` : "";
+  const inner =
+    `<div style="font-size:15px;line-height:20px;font-weight:600;color:${H.ink};${H_FONT}">${escapeHtml(track)} pipeline</div>` +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:18px"><tr>${heads}</tr>${rows}${note}</table>`;
+  return cardHtml(inner, "22px 30px 22px 30px", 24, ` data-pipeline="1"`);
+}
+
 export function pipelineHtml(cols: readonly PipelineCol[], track = "Acquisition", weekFrom: string | null = null): string {
+  if (cols.some((c) => c.worked !== undefined)) return pipelineWorkedHtml(cols, track, weekFrom);
   const withToday = cols.some((c) => c.today !== undefined);
   const max = Math.max(1, ...cols.map((c) => c.inStage ?? 0));
   const sep = `border-left:1px solid ${H.line};padding-left:${withToday ? 8 : 18}px`;

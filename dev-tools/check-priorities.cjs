@@ -450,6 +450,46 @@ const idOf = async (name) => (await one("select id from pipeline_items where nam
     } else console.log("     (nobody is due today on Home's Contacts tile; the button was checked on Contacts only)");
   });
 
+  await step("Check today's counts (Bram, 2026-12-03): six tiles in the report's order; the pipeline card reads Stage, Worked today, New this week, In process; a tick saves work on the deal, the deal leaves the list and Worked today goes up by one; Counts are right folds the card and stays folded", async () => {
+    await open("/work/end-of-day");
+    const card = page.getByTestId("counts-check");
+    await card.waitFor();
+    if (await page.getByTestId("counts-open").count()) await page.getByTestId("counts-open").click();
+    const labels = await card.getByTestId("count-tile").evaluateAll((els) => els.map((e) => e.dataset.label));
+    assert(labels.join("|") === "Listings reviewed|Deals added|Deals moved|Brokers contacted|Calls and meetings|Network outreach", labels.join("|"));
+    // The Acquisition pipeline card in the report window: its headings, and the sum of Worked today.
+    const pipeline = async () => {
+      await page.getByTestId("report-view").click();
+      const prev = page.getByTestId("report-preview");
+      await prev.waitFor();
+      const pipe = prev.locator('[data-pipeline="1"]').first();
+      const text = (await pipe.innerText()).replace(/\s+/g, " ");
+      const worked = (await pipe.locator("[data-col=worked]").allInnerTexts()).reduce((a, b) => a + Number(b), 0);
+      await page.getByTestId("report-window-close").click();
+      await page.getByTestId("report-window").waitFor({ state: "hidden" });
+      return { text, worked };
+    };
+    const before = await pipeline();
+    assert(/STAGE WORKED TODAY NEW THIS WEEK IN PROCESS/i.test(before.text) && /This week counts from \w+day\./.test(before.text), before.text);
+    const row = card.getByTestId("quiet-row").first();
+    const id = await row.getAttribute("data-id");
+    const acq = await one("select 1 as ok from pipeline_items i join pipelines p on p.id = i.pipeline_id where i.id = $1 and p.kind = 'acquisition'", [id]);
+    assert(acq, "the first record with nothing recorded today is not an acquisition deal");
+    await row.getByTestId("quiet-text").fill("Read the CIM and listed questions");
+    assert(await row.locator("input[type=checkbox]").isChecked(), "typing a line did not tick the row");
+    await card.getByTestId("quiet-save").click();
+    await until(async () => (await one("select count(*)::int as n from communications where pipeline_item_id = $1 and method = 'other' and subject = 'Read the CIM and listed questions'", [id])).n === 1, "the tick was not saved as work on the deal");
+    await until(async () => (await card.locator(`[data-testid=quiet-row][data-id="${id}"]`).count()) === 0, "the deal is still in the list after the save");
+    const after = await pipeline();
+    assert(after.worked === before.worked + 1, `Worked today went from ${before.worked} to ${after.worked}`);
+    await card.getByTestId("counts-ok").click();
+    await page.getByTestId("counts-folded").waitFor();
+    await open("/work/end-of-day");
+    await page.getByTestId("counts-folded").waitFor();
+    await page.getByTestId("counts-open").click();
+    await card.getByTestId("count-tile").first().waitFor();
+  });
+
   await step("No page showed an error in the browser", async () => {
     assert(errors.length === 0, errors.slice(0, 3).join("\n"));
   });

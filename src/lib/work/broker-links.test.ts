@@ -84,7 +84,8 @@ describe("broker links (push K, 2026-11-24)", () => {
     // The sum of the calendar meeting and the logged call; an event that has not ended (still a Calendar row) is not counted.
     expect(count("Calls and meetings")).toBe(2);
     expect(count("Brokers contacted")).toBe(1);
-    expect(count("Network outreach")).toBe(2);
+    // Bram, 2026-12-03: the broker is counted under Brokers contacted only.
+    expect(count("Network outreach")).toBe(1);
     expect(count("Calls and meetings", ["cal:e1"])).toBe(1);
     expect(count("Brokers contacted", ["cal:e1"])).toBe(0);
   });

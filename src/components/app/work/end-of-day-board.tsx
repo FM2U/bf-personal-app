@@ -23,6 +23,7 @@ import { AiCardStar, AiFieldStar, AskAiPill, type EodExtras } from "@/components
 import { StatusMark } from "@/components/app/work/targets-ui";
 import { Drawer } from "@/components/app/work/drawer";
 import { TodaysActivityCard } from "@/components/app/work/todays-activity";
+import { CountsCheckCard } from "@/components/app/work/counts-check";
 import { OPENING_MAX } from "@/lib/accountability/opening-format";
 import { OpeningEditor, OpeningShown } from "@/components/app/work/opening-editor";
 import { AiButton, Confirm, Figure, Line1, Line2, Name, Pill, PinnedBlock, ROW_BUTTON_BASE, ROW_GRIDS, RowButton, Rows, WorkCard, WorkHeader } from "@/components/app/work/ui";
@@ -516,6 +517,8 @@ export function EndOfDayBoard({ data, openSend = false }: { data: EndOfDayPage; 
         <div className="flex min-w-0 flex-col gap-4" data-testid="eod-left">
           <TodayTiles parts={todayStrip(n, data.threshold)} onOpen={setDrawer} />
           {data.state === "open" || data.activity.length ? <TodaysActivityCard day={data.day} rows={data.activity} dropped={data.activityDropped} targets={data.workTargets} closed={closed} /> : null}
+          {/* 2026-12-03 (Bram): the report's six counts with what is behind each, while the day is open. */}
+          {!closed && data.countCheck ? <CountsCheckCard day={data.day} tz={data.tz} check={data.countCheck} /> : null}
 
           <WorkCard
             id="eod-targets"

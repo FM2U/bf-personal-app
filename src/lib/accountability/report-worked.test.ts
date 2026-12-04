@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityRow } from "./activity";
-import { buildWorked, keptBox, recordOfRow, rowsLine, rowWords, subjectCounts, todayBox, earningsOf, sizeOf } from "./report-worked";
+import { buildWorked, keptBox, keptBoxDetail, recordOfRow, rowsLine, rowWords, subjectCounts, todayBox, earningsOf, sizeOf } from "./report-worked";
 import { buildSections, type ReportData } from "./report-sections";
 import { reportInnerHtml, reportSubject, reportText } from "./report-email";
 import type { PriorityColumns } from "@/lib/work/priorities";
@@ -109,8 +109,16 @@ describe("the new daily report: worked on today (release 4, 2026-11-16)", () => 
       { rowId: "comm:5", contactId: null, broker: false, method: "call" },
     ];
     const box = keptBox({ kept, dropped: new Set(["comm:4"]), comms, acquisitionIds: new Set([D2]), reviewed: 15 });
-    // Listings reviewed 15 (entered by hand), deals added 1 (the pass is not a deal added), moved 1, brokers 1, calls 2, outreach 3.
-    expect(box.map((c) => c.value)).toEqual([15, 1, 1, 1, 2, 3]);
+    // Listings reviewed 15 (entered by hand), deals added 1 (the pass is not a deal added), moved 1, brokers 1, calls 2,
+    // outreach 1 (Bram, 2026-12-03: people who are not brokers; the broker's call and email are not outreach).
+    expect(box.map((c) => c.value)).toEqual([15, 1, 1, 1, 2, 1]);
+    // 2026-12-03 ("Check today's counts"): each count lists what is behind it, one line per person for the last two.
+    const detail = keptBoxDetail({ kept, dropped: new Set(["comm:4"]), comms: comms.map((c) => ({ ...c, name: c.contactId === "p1" ? "Rachel Kim" : c.contactId === "p2" ? "Mark Reed" : null })), acquisitionIds: new Set([D2]), reviewed: 15 });
+    expect(detail.map((c) => c.value)).toEqual(box.map((c) => c.value));
+    expect(detail[3].lines).toEqual(["Rachel Kim: call, email"]);
+    expect(detail[4].lines).toEqual(["Call with Rachel", "Meeting with Mark"]);
+    expect(detail[5].lines).toEqual(["Mark Reed: meeting"]);
+    expect(detail[2].lines).toHaveLength(1);
   });
 
   it("keeps the day counts to the same six, and the subject names up to three above zero", () => {
