@@ -34,7 +34,8 @@ import { ownerContactsLite, ownerFinancials, pickOrRead, rowsOf } from "@/lib/wo
 import { loadPriorities, type PrioritiesData } from "@/lib/work/priorities-data";
 import { buildTracks, partnerName, pipelineWithWorked } from "@/lib/accountability/report-v8";
 import { cleanDrafts, DRAFTS_KEY, type DraftRecord, type ReportDrafts } from "@/lib/accountability/report-drafts";
-import { ACTIVITY_CALENDAR_KEY, ACTIVITY_DROPPED_KEY, cleanCalendarRows, cleanDropped, sortActivity, uniqueIds, type ActivityRow } from "@/lib/accountability/activity";
+import { ACTIVITY_CALENDAR_KEY, ACTIVITY_DROPPED_KEY, ACTIVITY_NO_DEAL_KEY, cleanCalendarRows, cleanDropped, sortActivity, uniqueIds, type ActivityRow } from "@/lib/accountability/activity";
+import { dealsOfPerson, type OpenDeal } from "@/lib/work/deal-of-contact";
 import { buildWorked, keptBoxDetail, rowsByRecord, rowWords, type TodayCountDetail } from "@/lib/accountability/report-worked";
 import { nextWorkDay } from "@/lib/work-week";
 import { dayTotal, reviewedRows, toEntry, type ReviewedEntry } from "@/lib/accountability/listings-reviewed";
@@ -120,7 +121,7 @@ export async function loadFacts(sb: SupabaseClient, ctx: WorkCtx, since: string)
   const pipesP = Promise.all([loadPipelineOfKind(sb, ctx.ownerId, "acquisition"), loadPipelineOfKind(sb, ctx.ownerId, "job"), loadPipelineOfKind(sb, ctx.ownerId, "consulting")]);
   pipesP.catch(() => {});
   const [[acq, job, con], { data: items }, { data: hist }, { data: comms }, { data: events }, { data: eods }, { data: people }, { data: notes }, waitRows, { data: doneTasks }] = await Promise.all([
-    sb.from("pipeline_items").select("id,name,company_name,pipeline_id,status,stage_id,pass_reason,key_finding,next_action,next_action_due,screened,broker_name,primary_contact_id,updated_at,role_title,what_it_does,location,pay_range,fee,created_at,stage_entered_at,why_fits,strength").eq("owner_id", ctx.ownerId).limit(5000),
+    sb.from("pipeline_items").select("id,name,company_name,pipeline_id,status,stage_id,pass_reason,key_finding,next_action,next_action_due,screened,broker_name,primary_contact_id,broker_associate_contact_id,updated_at,role_title,what_it_does,location,pay_range,fee,created_at,stage_entered_at,why_fits,strength").eq("owner_id", ctx.ownerId).limit(5000),
     sb.from("stage_history").select("id,item_id,stage_id,entered_at").eq("owner_id", ctx.ownerId).order("entered_at").limit(20000),
     // Push K: the calendar event a meeting came from; before the database update the read falls back without it.
     sb
@@ -239,7 +240,7 @@ export async function loadSentCopies(sb: SupabaseClient, ownerId: string, day: s
   });
 }
 
-type EodRow = { id: string | null; day: string; status: EodState; reasons: Record<string, string>; tomorrow: string; skipReason: string | null; sentAt: string | null; reportId: string | null; reportSubject: string | null; reportHtml: string | null; reportEdited: boolean; /** Push B edits: each partner's choices for today's copy (include, Change, Edit), by contact id. */ reportEdits: Record<string, ReportChoices>; /** Today's notes by section, once for the day and shared by every copy (report_edits._notes, 2026-11-05). */ reportNotes: ReportNotes; judged: Judged[]; /** Push D: the Weekly review answers (Fridays). */ weeklyReview: WeeklyReview; /** Fix list item 1 (2026-11-06): the partners unticked for this day only (contact ids). */ skippedPartners: string[]; /** When each Edit and + Note was last saved (2026-11-08): "<copy id>:<section>" or "note:<section>". */ editedAt: Record<string, string>; /** Also send to and the note under the greeting (2026-11-08). */ extras: ReportExtras; /** The automatic send's record (2026-11-08). */ auto: ReportAuto; /** v8 (2026-11-15): the opening paragraph (report_edits._opening). */ opening: string; /** Step 4: the AI drafts and Now lines (report_edits._drafts). */ drafts: ReportDrafts; /** Edits shared by every copy (report_edits._section_edits, 2026-11-16). */ sectionEdits: NonNullable<ReportChoices["edits"]>; /** Today's activity rows dropped (release 3b, 2026-11-16). */ activityDropped: string[]; /** The calendar rows saved with the day (release 4). */ calendarRows: ActivityRow[] };
+type EodRow = { id: string | null; day: string; status: EodState; reasons: Record<string, string>; tomorrow: string; skipReason: string | null; sentAt: string | null; reportId: string | null; reportSubject: string | null; reportHtml: string | null; reportEdited: boolean; /** Push B edits: each partner's choices for today's copy (include, Change, Edit), by contact id. */ reportEdits: Record<string, ReportChoices>; /** Today's notes by section, once for the day and shared by every copy (report_edits._notes, 2026-11-05). */ reportNotes: ReportNotes; judged: Judged[]; /** Push D: the Weekly review answers (Fridays). */ weeklyReview: WeeklyReview; /** Fix list item 1 (2026-11-06): the partners unticked for this day only (contact ids). */ skippedPartners: string[]; /** When each Edit and + Note was last saved (2026-11-08): "<copy id>:<section>" or "note:<section>". */ editedAt: Record<string, string>; /** Also send to and the note under the greeting (2026-11-08). */ extras: ReportExtras; /** The automatic send's record (2026-11-08). */ auto: ReportAuto; /** v8 (2026-11-15): the opening paragraph (report_edits._opening). */ opening: string; /** Step 4: the AI drafts and Now lines (report_edits._drafts). */ drafts: ReportDrafts; /** Edits shared by every copy (report_edits._section_edits, 2026-11-16). */ sectionEdits: NonNullable<ReportChoices["edits"]>; /** Today's activity rows dropped (release 3b, 2026-11-16). */ activityDropped: string[]; /** Rows answered "No deal" (2026-12-04). */ activityNoDeal: string[]; /** The calendar rows saved with the day (release 4). */ calendarRows: ActivityRow[] };
 
 export async function loadEodRow(sb: SupabaseClient, ownerId: string, day: string): Promise<EodRow> {
   const { data } = await sb.from("end_of_day").select("*").eq("owner_id", ownerId).eq("day", day).maybeSingle();
@@ -270,6 +271,7 @@ export async function loadEodRow(sb: SupabaseClient, ownerId: string, day: strin
     drafts: cleanDrafts(r?.report_edits && typeof r.report_edits === "object" && !Array.isArray(r.report_edits) ? (r.report_edits as Record<string, unknown>)[DRAFTS_KEY] : null),
     sectionEdits: cleanChoices({ edits: r?.report_edits && typeof r.report_edits === "object" && !Array.isArray(r.report_edits) ? (r.report_edits as Record<string, unknown>)[SECTION_EDITS_KEY] : null }).edits ?? {},
     activityDropped: cleanDropped(r?.report_edits && typeof r.report_edits === "object" && !Array.isArray(r.report_edits) ? (r.report_edits as Record<string, unknown>)[ACTIVITY_DROPPED_KEY] : null),
+    activityNoDeal: cleanDropped(r?.report_edits && typeof r.report_edits === "object" && !Array.isArray(r.report_edits) ? (r.report_edits as Record<string, unknown>)[ACTIVITY_NO_DEAL_KEY] : null),
     calendarRows: cleanCalendarRows(r?.report_edits && typeof r.report_edits === "object" && !Array.isArray(r.report_edits) ? (r.report_edits as Record<string, unknown>)[ACTIVITY_CALENDAR_KEY] : null),
   };
 }
@@ -548,6 +550,9 @@ export function buildEndOfDay(i: { targets: Target[]; bundle: FactsBundle; row: 
     const r = id ? itemById.get(String(id)) : null;
     return r ? displayName({ name: String(r.name), companyName: (r.company_name as string | null) ?? null }) : null;
   };
+  // Report counts release 2 (2026-12-04): the open deals a person is the Broker or the Associate on, to choose among.
+  const openDeals: OpenDeal[] = bundle.raw.items.filter((r) => r.status === "open").map((r) => ({ id: String(r.id), name: String(r.name ?? ""), companyName: (r.company_name as string | null) ?? null, brokerId: r.primary_contact_id ? String(r.primary_contact_id) : null, associateId: r.broker_associate_contact_id ? String(r.broker_associate_contact_id) : null }));
+  const noDeal = new Set(row.activityNoDeal);
   const trackOf = (r: Row) => (String(r.pipeline_id) === String(bundle.raw.jobId) ? "Job search" : String(r.pipeline_id) === String(bundle.raw.conId) ? "Consulting" : "Acquisition");
   const activity: ActivityRow[] = sortActivity(uniqueIds([
     ...numbers.screenedList.map((x): ActivityRow => ({ id: `listing:${x.name}`, kind: "listing", text: x.outcome === "interested" ? "Screened and marked Interested" : `Screened and passed${x.reason ? ` (${x.reason})` : ""}`, record: x.name, time: null, href: x.href ?? null })),
@@ -563,7 +568,9 @@ export function buildEndOfDay(i: { targets: Target[]; bundle: FactsBundle; row: 
         const mins = c.call_minutes ? `, ${Number(c.call_minutes)} min` : "";
         const subject = String(c.subject ?? "").trim();
         const text = kind === "work" ? `${subject || "Work"}${mins}` : kind === "email" ? `Email to ${who ?? "someone not on Contacts"}${subject ? `: ${subject}` : ""}` : `${subject || `${kind === "meeting" ? "Meeting" : "Call"}${who ? ` with ${who}` : ""}`}${mins}`;
-        return { id: commRowId(c), kind, text, record: about ?? who, time: timeOf(c.occurred_at), href: c.pipeline_item_id ? recordHref({ kind: "deal", id: String(c.pipeline_item_id) }) : c.contact_id ? recordHref({ kind: "person", id: String(c.contact_id) }) : null };
+        const rowId = commRowId(c);
+        const choices = kind !== "work" && c.contact_id ? dealsOfPerson(openDeals, String(c.contact_id)).map((d) => ({ id: d.id, name: itemName(d.id) ?? d.name })) : [];
+        return { id: rowId, kind, text, record: about ?? who, time: timeOf(c.occurred_at), href: c.pipeline_item_id ? recordHref({ kind: "deal", id: String(c.pipeline_item_id) }) : c.contact_id ? recordHref({ kind: "person", id: String(c.contact_id) }) : null, ...(choices.length ? { dealChoices: choices, dealId: c.pipeline_item_id ? String(c.pipeline_item_id) : null, noDeal: noDeal.has(rowId) } : {}) };
       }),
     ...bundle.raw.notes
       .filter((n) => local(String(n.created_at)) === day && n.body)

@@ -4088,3 +4088,13 @@ create index pipeline_items_broker_associate_idx on public.pipeline_items using 
 -- when the same meeting was logged by hand).
 alter table public.communications add column calendar_event_id text;
 create unique index communications_calendar_event_idx on public.communications using btree (owner_id, calendar_event_id) where calendar_event_id is not null;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Emails sent from Gmail (push L, Bram 2026-12-04; claude/2026-12-04-report-counts-release-2-build-plan.md): an email
+-- Bram sent straight from Gmail to someone on Contacts is brought in and saved once per person (the mark
+-- sent_from_gmail, and one row per Gmail message and person). google_connections.sent_checked_at is when Gmail's Sent
+-- mail was last read (at most once every few minutes).
+-- ---------------------------------------------------------------------------------------------------------------
+alter table public.communications add column sent_from_gmail boolean not null default false;
+create unique index communications_sent_gmail_key on public.communications using btree (owner_id, gmail_message_id, contact_id) where (sent_from_gmail and gmail_message_id is not null);
+alter table public.google_connections add column sent_checked_at timestamp with time zone;

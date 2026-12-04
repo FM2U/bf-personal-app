@@ -219,6 +219,57 @@ export async function searchCalendarEvents(auth: GoogleAuth, q: string, timeMin:
 
 export type GmailThreadSummary = { id: string; subject: string; at: string; snippet: string; count: number };
 
+/** One message of Gmail's Sent mail, as the app keeps it: its ids, when it was sent, who it was To, and its subject. */
+export type GmailSentMessage = { id: string; threadId: string; at: string; to: string; subject: string };
+
+/** Each read of Gmail's Sent mail stops after this long. */
+const SENT_TIMEOUT_MS = 8000;
+/** At most this many messages are opened in one read (a week of mail to people on Contacts is far fewer). */
+const SENT_MAX = 150;
+
+/**
+ * Emails sent from Gmail (push L, Bram 2026-12-04), step 1: the ids of the Sent messages Gmail's search returns for
+ * each query (see sentQueries in gmail-sent.ts: Sent mail, since an instant, To one of the addresses on Contacts).
+ * Nothing is opened. Throws Google's error.
+ */
+export async function listSentIds(auth: GoogleAuth, queries: readonly string[]): Promise<string[]> {
+  const gmail = google.gmail({ version: "v1", auth, ...apiOptions() });
+  const ids: string[] = [];
+  for (const q of queries) {
+    const list = await timeGoogle("gmail sent search", () => gmail.users.messages.list({ userId: "me", q, maxResults: 100 }, { timeout: SENT_TIMEOUT_MS }));
+    for (const m of list.data.messages ?? []) {
+      const id = String(m.id ?? "");
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    if (ids.length >= SENT_MAX) break;
+  }
+  return ids.slice(0, SENT_MAX);
+}
+
+/**
+ * Step 2: those messages, read-only and headers only (To, Subject, Date; never the body), 10 at a time. A message
+ * that is not Sent mail (a draft that matched the search) is left out. Throws Google's error.
+ */
+export async function getSentMessages(auth: GoogleAuth, ids: readonly string[]): Promise<GmailSentMessage[]> {
+  const gmail = google.gmail({ version: "v1", auth, ...apiOptions() });
+  const out: GmailSentMessage[] = [];
+  const open = ids.slice(0, SENT_MAX);
+  for (let n = 0; n < open.length; n += 10) {
+    const batch = await Promise.all(
+      open.slice(n, n + 10).map(async (id) => {
+        const m = await timeGoogle("gmail sent message", () => gmail.users.messages.get({ userId: "me", id, format: "metadata", metadataHeaders: ["To", "Subject", "Date"] }, { timeout: SENT_TIMEOUT_MS }));
+        if (!(m.data.labelIds ?? []).includes("SENT")) return null;
+        const header = (name: string) => String(m.data.payload?.headers?.find((h) => String(h.name ?? "").toLowerCase() === name.toLowerCase())?.value ?? "");
+        const ms = m.data.internalDate ? Number(m.data.internalDate) : Date.parse(header("Date"));
+        if (!Number.isFinite(ms)) return null;
+        return { id, threadId: String(m.data.threadId ?? id), at: new Date(ms).toISOString(), to: header("To"), subject: header("Subject") };
+      }),
+    );
+    out.push(...batch.filter((x): x is GmailSentMessage => !!x));
+  }
+  return out;
+}
+
 /**
  * Contact timelines (release 3c): the latest Gmail threads to, from or copying one address, read-only (subject, the
  * latest message's date and first line). Threads in `skip` (already on the timeline from the app) are left out before

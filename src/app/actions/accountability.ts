@@ -21,7 +21,9 @@ import type { Row } from "@/lib/types";
 import { approveAndSendCore, type SendResult } from "@/lib/accountability/send-core";
 import { cleanDrafts, DRAFTS_KEY, NOW_MAX } from "@/lib/accountability/report-drafts";
 import { editEod } from "@/lib/accountability/eod-write";
-import { ACTIVITY_DROPPED_KEY, cleanDropped, type ActivityRow } from "@/lib/accountability/activity";
+import { ACTIVITY_DROPPED_KEY, ACTIVITY_NO_DEAL_KEY, cleanDropped, type ActivityRow } from "@/lib/accountability/activity";
+import { AUTO } from "@/lib/accountability/calendar-meetings";
+import { syncSentEmailsQuietly, type SentSync } from "@/lib/gmail-sent-sync";
 import { dayCalendarRows, refreshCalendarActivity } from "@/lib/accountability/calendar-activity";
 import { handLoggedRowIds, loadDayCalendar, syncCalendarMeetings } from "@/lib/accountability/calendar-meetings-data";
 import { recordOfRow } from "@/lib/accountability/report-worked";
@@ -617,11 +619,54 @@ export async function setActivityKept(day: string, id: string, keep: boolean, /*
 }
 
 /**
+ * "Which deal?" on a row of Today's activity (report counts release 2, Bram 2026-12-04): puts a call, a meeting or an
+ * email with a person on one of that person's open deals, or on none ("No deal", remembered for the row so it does
+ * not ask again). The row is "comm:<id>", or "cal:<event id>" for a calendar meeting on record.
+ */
+export async function setActivityDeal(day: string, rowId: string, dealId: string | null): Promise<{ ok: true } | Fail> {
+  const s = await setup();
+  if (isFail(s)) return s;
+  const { sb, ctx } = s;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) return fail("This day was not found.");
+  const key = String(rowId ?? "").slice(0, 200);
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const row = await ensureEod(sb, ctx, day);
+  if (isFail(row)) return row;
+  if (row.status !== "open") return fail(`Today is already ${row.status}.`);
+  // The call, meeting or email the row stands for.
+  let q = sb.from("communications").select("id,contact_id,method").eq("owner_id", ctx.ownerId);
+  if (key.startsWith("comm:") && UUID.test(key.slice(5))) q = q.eq("id", key.slice(5));
+  else if (key.startsWith("cal:") && key.length > 4) q = q.in("calendar_event_id", [key.slice(4), `${AUTO}${key.slice(4)}`]);
+  else return fail("This row was not found.");
+  const { data: comm, error: readErr } = await q.limit(1).maybeSingle();
+  if (readErr || !comm) return fail("This row was not found. Reload the page and try again.");
+  if (dealId !== null) {
+    if (!UUID.test(String(dealId))) return fail("This deal was not found.");
+    const { data: deal } = await sb.from("pipeline_items").select("id").eq("owner_id", ctx.ownerId).eq("id", dealId).eq("status", "open").maybeSingle();
+    if (!deal) return fail("This deal was not found, or it is closed.");
+  }
+  const { error } = await sb.from("communications").update({ pipeline_item_id: dealId }).eq("owner_id", ctx.ownerId).eq("id", String((comm as Row).id));
+  if (error) return notSaved(error);
+  const r = await editEod(sb, ctx.ownerId, day, ({ edits: all }) => {
+    const none = new Set(cleanDropped(all[ACTIVITY_NO_DEAL_KEY]));
+    if (dealId === null) none.add(key);
+    else none.delete(key);
+    if (none.size) all[ACTIVITY_NO_DEAL_KEY] = [...none];
+    else delete all[ACTIVITY_NO_DEAL_KEY];
+    // The report lists the row under its deal: it is built again.
+    return { edits: all, patch: { report_html: null, report_edited: false } };
+  });
+  if (!r.ok) return fail(r.error);
+  done();
+  return { ok: true };
+}
+
+/**
  * The day's Google Calendar events that belong in Today's activity (release 3b; src/lib/accountability/calendar-activity.ts).
  * Read after End of day shows, so the page opens at its normal speed. Release 4: on an open day the rows are also saved
  * with the day for the report; `saved` says they changed, so the page reads the report again.
  */
-export async function calendarActivity(day: string): Promise<{ ok: true; status: string; rows: ActivityRow[]; saved: boolean } | Fail> {
+export async function calendarActivity(day: string): Promise<{ ok: true; status: string; rows: ActivityRow[]; saved: boolean; /** Emails sent from Gmail (push L): how the read of Gmail's Sent mail went ("reconnect": Google must be connected again to read it). */ gmail?: SentSync["state"] } | Fail> {
   const s = await setup();
   if (isFail(s)) return s;
   const { sb, ctx } = s;
@@ -630,9 +675,12 @@ export async function calendarActivity(day: string): Promise<{ ok: true; status:
   const row = day === ctx.today ? await ensureEod(sb, ctx, day) : (((await sb.from("end_of_day").select("status").eq("owner_id", ctx.ownerId).eq("day", day).maybeSingle()).data as Row | null) ?? null);
   const open = !!row && !isFail(row) && row.status === "open";
   const r = open ? await refreshCalendarActivity(sb, ctx, day) : { ...(await dayCalendarRows(sb, ctx, day)), saved: false };
-  if (r.saved) done();
+  // Push L (Bram, 2026-12-04): the emails sent from Gmail to people on Contacts are brought in at the same moment, on
+  // today's open day (at most once every few minutes).
+  const g = open && day === ctx.today ? await syncSentEmailsQuietly(sb, ctx).catch((): SentSync => ({ state: "error", added: 0 })) : null;
+  if (r.saved || (g?.added ?? 0) > 0) done();
   // Push K: an event whose meeting was logged by hand shows as that logged meeting only. (An event the app saved as a
   // meeting shows as the page's own row of the same id; the card leaves the calendar row out while that row is there.)
   const byHand = handLoggedRowIds((await loadDayCalendar(sb, ctx, day, r.rows).catch(() => null))?.comms ?? []);
-  return { ok: true, status: r.status, rows: r.rows.filter((x) => !byHand.has(x.id)), saved: r.saved };
+  return { ok: true, status: r.status, rows: r.rows.filter((x) => !byHand.has(x.id)), saved: r.saved || (g?.added ?? 0) > 0, ...(g ? { gmail: g.state } : {}) };
 }

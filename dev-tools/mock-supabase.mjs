@@ -407,6 +407,8 @@ let gmode = { grantSend: true, grantSignature: true, grantRead: true, sendError:
 let greplies = [];
 let gthreadReads = 0;
 let gsent = [];
+let gOutside = [];
+let gSentSearches = [];
 let gdraftList = [];
 let gdrafts = 0;
 let gEvents = 0;
@@ -490,6 +492,8 @@ const google = http.createServer(async (req, res) => {
       greplies = [];
       gthreadReads = 0;
       gsent = [];
+      gOutside = [];
+      gSentSearches = [];
       gdraftList = [];
       gEventList = [];
       return send(res, 200, { ok: true });
@@ -506,6 +510,40 @@ const google = http.createServer(async (req, res) => {
       const at = (sent.at || Date.now()) + Number(b.minutesAfter ?? 3) * 60000;
       greplies.push({ id, threadId: sent.threadId, from, subject: `Re: ${sent.subject}`, text: b.text || "Good day. What happened with Summit?", at });
       return send(res, 200, { id, threadId: sent.threadId });
+    }
+    // Push L (emails sent from Gmail, 2026-12-04): POST /__sentmail {"to": "a@x.com, b@y.com", "subject": "...",
+    // "minutesAgo": 5, "threadId": "..."} puts a message in the stand-in's Sent mail as if written in Gmail itself;
+    // GET /__sentmail lists them. GET /gmail/v1/users/me/messages?q=in:sent after:<epoch> {to:a to:b} lists the Sent
+    // messages (those written in Gmail and those the app sent) To one of the addresses since the instant; GET
+    // /gmail/v1/users/me/messages/<id> returns one with its To, Subject and Date headers. {"grantRead": false}
+    // answers both with Google's "insufficient authentication scopes".
+    if (p === "/__sentmail" && req.method === "POST") {
+      const b = JSON.parse((await readRaw(req)) || "{}");
+      const id = `gmail-sent-${gOutside.length + 1}-${Date.now().toString(36)}`;
+      gOutside.push({ id, threadId: b.threadId || `thread-${id}`, to: String(b.to || ""), subject: String(b.subject ?? "Hello"), at: Date.now() - Number(b.minutesAgo ?? 5) * 60000, labels: b.draft ? ["DRAFT"] : ["SENT"] });
+      return send(res, 200, gOutside[gOutside.length - 1]);
+    }
+    if (p === "/__sentmail") return send(res, 200, { outside: gOutside, searches: gSentSearches });
+    if (p === "/gmail/v1/users/me/messages" && req.method === "GET") {
+      if (!gmode.grantRead) return send(res, 403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
+      const q = url.searchParams.get("q") || "";
+      gSentSearches.push(q);
+      const after = Number((q.match(/after:(\d+)/) || [])[1] || 0) * 1000;
+      const asked = [...q.matchAll(/to:([^\s}]+)/g)].map((m) => m[1].toLowerCase());
+      const all = [...gsent.map((x) => ({ id: x.id, threadId: x.threadId, to: String(x.to || ""), at: x.at || Date.now() })), ...gOutside];
+      const hits = /in:sent/.test(q) ? all.filter((x) => x.at >= after && asked.some((a) => x.to.toLowerCase().includes(a))) : [];
+      return send(res, 200, { messages: hits.map((x) => ({ id: x.id, threadId: x.threadId })), resultSizeEstimate: hits.length });
+    }
+    {
+      const m = p.match(/^\/gmail\/v1\/users\/me\/messages\/([^/]+)$/);
+      if (m && req.method === "GET" && m[1] !== "send") {
+        if (!gmode.grantRead) return send(res, 403, { error: { code: 403, message: "Request had insufficient authentication scopes.", status: "PERMISSION_DENIED" } });
+        const id = decodeURIComponent(m[1]);
+        const x = gOutside.find((o) => o.id === id) || gsent.find((o) => o.id === id);
+        if (!x) return send(res, 404, { error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND" } });
+        const at = x.at || Date.now();
+        return send(res, 200, { id, threadId: x.threadId, labelIds: x.labels || ["SENT"], internalDate: String(at), payload: { headers: [{ name: "To", value: String(x.to || "") }, { name: "Subject", value: String(x.subject || "") }, { name: "Date", value: new Date(at).toUTCString() }] } });
+      }
     }
     // Release 3c (contact timelines): a search of the mailbox returns two sample threads for any address asked about.
     if (p === "/gmail/v1/users/me/threads" && req.method === "GET") {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState, useTransition } from "react";
-import { calendarActivity, setActivityKept } from "@/app/actions/accountability";
+import { calendarActivity, setActivityDeal, setActivityKept } from "@/app/actions/accountability";
 import { logWork } from "@/app/actions/outreach";
 import { ACTIVITY_LABEL, clock12, sortActivity, type ActivityRow } from "@/lib/accountability/activity";
 import { useUnsavedWork } from "@/components/app/unsaved-changes";
@@ -25,7 +25,10 @@ const MINUTES = [15, 30, 45, 60, 90, 120, 180, 240];
 
 export function TodaysActivityCard({ day, rows, dropped, targets, closed }: { day: string; rows: ActivityRow[]; dropped: string[]; targets: { id: string; name: string; track: string }[]; closed: boolean }) {
   const router = useRouter();
-  const [cal, setCal] = useState<{ status: string; rows: ActivityRow[] } | null>(null);
+  const [cal, setCal] = useState<{ status: string; rows: ActivityRow[]; gmail?: string } | null>(null);
+  // Report counts release 2 (2026-12-04): the rows whose deal is being chosen again ("Change deal"), and the row being saved.
+  const [picking, setPicking] = useState<Set<string>>(() => new Set());
+  const [dealBusy, setDealBusy] = useState<string | null>(null);
   const [off, setOff] = useState<Set<string>>(() => new Set(dropped));
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -36,7 +39,7 @@ export function TodaysActivityCard({ day, rows, dropped, targets, closed }: { da
       .then((r) => {
         // Release 4: when new calendar rows were saved with the day, the page's report and Today lines are read again
         // by the save itself (one page read, no reload).
-        if (live) setCal(r.ok ? { status: r.status, rows: r.rows } : { status: "unavailable", rows: [] });
+        if (live) setCal(r.ok ? { status: r.status, rows: r.rows, gmail: r.gmail } : { status: "unavailable", rows: [] });
       })
       .catch(() => live && setCal({ status: "unavailable", rows: [] }));
     return () => {
@@ -70,6 +73,20 @@ export function TodaysActivityCard({ day, rows, dropped, targets, closed }: { da
           return n;
         });
       }
+    });
+  };
+  const pickDeal = (id: string, dealId: string | null) => {
+    setDealBusy(id);
+    start(async () => {
+      setError(null);
+      const r = await setActivityDeal(day, id, dealId);
+      setDealBusy(null);
+      if (!r.ok) return setError(r.error);
+      setPicking((s) => {
+        const n = new Set(s);
+        n.delete(id);
+        return n;
+      });
     });
   };
   return (
@@ -115,6 +132,25 @@ export function TodaysActivityCard({ day, rows, dropped, targets, closed }: { da
                       )}
                     </span>
                   ) : null}
+                  {!closed && !isOff && r.dealChoices?.length ? (
+                    (r.dealChoices.length > 1 && !r.dealId && !r.noDeal) || picking.has(r.id) ? (
+                      <span className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="activity-deal-ask">
+                        <span className="mr-1 text-[12px] font-semibold text-amber-800">Which deal?</span>
+                        {r.dealChoices.map((d) => (
+                          <button key={d.id} type="button" disabled={dealBusy === r.id} onClick={() => pickDeal(r.id, d.id)} aria-pressed={r.dealId === d.id} className={cn("h-7 max-w-full truncate rounded-full border px-2.5 text-[12px] font-medium hover:border-primary-strong disabled:opacity-60", r.dealId === d.id ? "border-primary-strong bg-slate-50 text-slate-900" : "border-input bg-white text-slate-800")} data-testid="activity-deal-pick" data-deal={d.id}>
+                            {d.name}
+                          </button>
+                        ))}
+                        <button type="button" disabled={dealBusy === r.id} onClick={() => pickDeal(r.id, null)} className="h-7 rounded-full border border-input bg-white px-2.5 text-[12px] font-medium text-slate-600 hover:border-primary-strong disabled:opacity-60" data-testid="activity-deal-none">
+                          No deal
+                        </button>
+                      </span>
+                    ) : (
+                      <button type="button" onClick={() => setPicking((s) => new Set(s).add(r.id))} className="mt-0.5 block text-[12px] font-medium text-primary-strong hover:underline" data-testid="activity-deal-change">
+                        {r.dealId ? "Change deal" : "Put on a deal"}
+                      </button>
+                    )
+                  ) : null}
                 </span>
                 {!closed && r.kind === "reviewed" ? (
                   <ListingsReviewedButton day={day} className="pt-px text-[12.5px] font-medium text-primary-strong hover:underline" testId="activity-reviewed-change">
@@ -138,6 +174,19 @@ export function TodaysActivityCard({ day, rows, dropped, targets, closed }: { da
         <p className="pt-2 text-[12px] text-muted-foreground" aria-live="polite" data-testid="activity-calendar-note">
           {cal === null ? "Reading your calendar..." : cal.status === "ok" ? "Calendar events show when they match a contact or a deal, or when the app blocked the time." : cal.status === "reconnect" ? "Reconnect Google (Settings, Connections) to add your calendar here." : cal.status === "not_connected" ? "Connect Google (Settings, Connections) to add your calendar here." : "Your calendar could not be read just now."}
         </p>
+        {!closed && cal?.gmail === "reconnect" ? (
+          <p className="pt-1 text-[12px] text-muted-foreground" data-testid="activity-gmail-note">
+            Emails you send from Gmail are not counted yet.{" "}
+            <Link href="/settings" className="font-medium text-primary-strong hover:underline">
+              Reconnect Google
+            </Link>{" "}
+            (Settings, Connections) to count them.
+          </p>
+        ) : !closed && cal?.gmail === "not_ready" ? (
+          <p className="pt-1 text-[12px] text-muted-foreground" data-testid="activity-gmail-note">
+            Emails you send from Gmail are counted once the database update of Dec 4 has been run.
+          </p>
+        ) : null}
         {error ? (
           <p className="pt-1 text-[13px] text-status-missed" role="alert">
             {error}

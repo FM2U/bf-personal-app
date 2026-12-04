@@ -22,11 +22,23 @@ export type ActivityRow = {
   href: string | null;
   /** A calendar row about a deal, job or lead named in its title (release 4): the record's page, also when the link goes to a person. */
   recordHref?: string | null;
+  /**
+   * Report counts release 2 (Bram, 2026-12-04): a call, meeting or email with a person who is the Broker or the
+   * Associate on open deals: those deals, to choose among ("Which deal?" when there are several and the row is on
+   * none; "Change deal" otherwise).
+   */
+  dealChoices?: { id: string; name: string }[];
+  /** The deal the row is on now (with dealChoices). */
+  dealId?: string | null;
+  /** "No deal" was chosen for the row (with dealChoices), so it does not ask again. */
+  noDeal?: boolean;
 };
 
 export const ACTIVITY_DROPPED_KEY = "_activity_dropped";
 /** The calendar rows matched for the day, saved with it so the report and the 4:00 pm drafts can use them (release 4). */
 export const ACTIVITY_CALENDAR_KEY = "_activity_calendar";
+/** The rows answered "No deal" (report counts release 2, 2026-12-04), kept with the day like the dropped rows. */
+export const ACTIVITY_NO_DEAL_KEY = "_activity_no_deal";
 
 /** The saved calendar rows as read back: calendar rows only, the fields cleaned, at most 60. */
 export function cleanCalendarRows(v: unknown): ActivityRow[] {
@@ -91,7 +103,7 @@ export function sortActivity(rows: ActivityRow[]): ActivityRow[] {
 }
 
 /** "Moody & Associates" in "Call w/ Moody & Associates re: price", matched as whole words, any case. */
-function mentions(title: string, name: string): boolean {
+export function mentions(title: string, name: string): boolean {
   const n = name.replace(/^00\s+/, "").trim();
   if (n.length < 4) return false;
   const esc = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");

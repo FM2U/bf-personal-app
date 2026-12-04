@@ -1,6 +1,8 @@
 "use server";
 
 import { requireOwner } from "@/lib/auth";
+import { loadCtx } from "@/lib/engine/helpers";
+import { syncSentEmailsQuietly } from "@/lib/gmail-sent-sync";
 import { syncRepliesQuietly } from "@/lib/replies-sync";
 
 /**
@@ -11,5 +13,8 @@ import { syncRepliesQuietly } from "@/lib/replies-sync";
 export async function checkRepliesNow(): Promise<{ added: number }> {
   const { supabase, ownerId } = await requireOwner();
   const r = await syncRepliesQuietly(supabase, ownerId, 15000);
-  return { added: r.added };
+  // Push L (Bram, 2026-12-04): the emails sent from Gmail to people on Contacts are brought in at the same moment.
+  const ctx = await loadCtx(supabase, ownerId);
+  const g = await syncSentEmailsQuietly(supabase, ctx).catch(() => ({ added: 0 }));
+  return { added: r.added + g.added };
 }

@@ -8,6 +8,7 @@ import { cleanOpening, loadEndOfDay, OPENING_KEY } from "@/lib/accountability/da
 import { editEod } from "@/lib/accountability/eod-write";
 import { refreshCalendarActivity } from "@/lib/accountability/calendar-activity";
 import { withoutPlaceholders, cleanDrafts, draftsPrompt, draftTargets, DRAFTS_KEY, validateDraftsReply } from "@/lib/accountability/report-drafts";
+import { syncSentEmails } from "@/lib/gmail-sent-sync";
 
 /**
  * Writes the report's AI drafts for a day (Bram, 2026-11-15, step 4): the opening, tomorrow's line, and (release 4,
@@ -32,6 +33,8 @@ export async function writeReportDrafts(sb: SupabaseClient, ctx: Ctx, day: strin
   // Release 4: the calendar rows that match a record, saved with the day before the page is read (also without the AI,
   // so the report job keeps them current).
   await refreshCalendarActivity(sb, ctx, day).catch(() => null);
+  // Push L (Bram, 2026-12-04): the emails sent from Gmail to people on Contacts, so the report counts them.
+  await syncSentEmails(sb, ctx, { force: true }).catch(() => null);
   if (!isAIConfigured()) return { ok: false, error: "The AI is not set up (no API key)." };
   const page = await loadEndOfDay(sb, ctx, day);
   if (page.state !== "open") return { ok: false, error: `This day is already ${page.state}.` };

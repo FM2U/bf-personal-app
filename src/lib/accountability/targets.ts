@@ -22,7 +22,7 @@ export const COUNTABLES: readonly Countable[] = [
   { key: "listings_screened", label: "Listings screened", counts: "Pass or Interested on Screen listings", unit: "count" },
   { key: "passes", label: "Passes", counts: "Pass on Screen listings", unit: "count" },
   { key: "brokers_contacted", label: "Brokers contacted", counts: "people with the role Broker reached by email, call or meeting, each broker once a day", unit: "count" },
-  { key: "emails_sent", label: "Emails sent", counts: "emails sent from the app or logged on a person", unit: "count" },
+  { key: "emails_sent", label: "Emails sent", counts: "emails sent from the app or from Gmail to a person on Contacts, or logged on a person", unit: "count" },
   { key: "calls_logged", label: "Calls logged", counts: "calls, meetings, and video calls logged", unit: "count" },
   { key: "outreach_contacts", label: "Outreach contacts", counts: "different people reached by email, call or meeting each day; brokers are counted under Brokers contacted", unit: "count" },
   { key: "follow_ups_on_time", label: "Follow-ups on time", counts: "outreach follow-ups done on or before their date", unit: "percent" },

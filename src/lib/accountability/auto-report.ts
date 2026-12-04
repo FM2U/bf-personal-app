@@ -12,6 +12,7 @@ import { reportStep } from "@/lib/accountability/auto-report-rules";
 import { refreshCalendarActivity } from "@/lib/accountability/calendar-activity";
 import { writeReportDrafts } from "@/lib/accountability/report-drafts-run";
 import { editEod } from "@/lib/accountability/eod-write";
+import { syncSentEmails } from "@/lib/gmail-sent-sync";
 
 /**
  * The report sends itself (Bram, 2026-11-08; claude/2026-11-08-auto-send-report-plan.md). The report job runs every
@@ -127,6 +128,8 @@ export async function runReportJob(sb: SupabaseClient, ownerId: string, now: Dat
   if (step === "send") {
     // Release 4: the day's calendar rows are matched and saved first, so a meeting on a deal after 4:00 pm still counts.
     await refreshCalendarActivity(sb, ctx, day).catch(() => null);
+    // Push L (Bram, 2026-12-04): the emails sent from Gmail to people on Contacts, so the report counts them.
+    await syncSentEmails(sb, ctx, { force: true }).catch(() => null);
     const r = await approveAndSendCore(sb, ctx, day, `auto-${day}`, true, null, "auto");
     if (r.ok) {
       await saveAuto(sb, day, ownerId, { sentAt: now.toISOString() });
