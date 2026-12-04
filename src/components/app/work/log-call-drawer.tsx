@@ -4,6 +4,7 @@ import { useEffect, useId, useState, useTransition } from "react";
 import { logCall } from "@/app/actions/outreach";
 import { brokerChoices } from "@/app/actions/broker-links";
 import { NamePicker, type NameOption } from "@/components/app/work/name-picker";
+import { DealField } from "@/components/app/work/deal-field";
 import type { BrokerPick } from "@/lib/work/broker-links";
 import { useUnsavedWork } from "@/components/app/unsaved-changes";
 import { date as fmtDate } from "@/lib/format";
@@ -71,6 +72,9 @@ function CallForm({ target, today, tz, onOpenChange, onSaved, kind }: { kind: Lo
       on = false;
     };
   }, [fixed]);
+  // Release 2b (Bram, 2026-12-04): the deal the call or meeting is linked to, when the window was not opened from a
+  // deal's page. The outcome stays the person's next follow-up; the entry also shows on the deal's timeline.
+  const [linkDeal, setLinkDeal] = useState<string | null>(null);
   const [when, setWhen] = useState(() => nowLocal(tz));
   const [minutes, setMinutes] = useState(kind === "meeting" ? "60" : "20");
   const [said, setSaid] = useState("");
@@ -91,7 +95,7 @@ function CallForm({ target, today, tz, onOpenChange, onSaved, kind }: { kind: Lo
       setError(null);
       setOverlap(null);
       if (!who) return setError(kind === "meeting" ? "Who was this meeting with? Pick a person, or type a name to add them to Contacts." : "Who was this call with? Pick a person, or type a name to add them to Contacts.");
-      const r = await logCall({ contactId: fixed ? target.contactId : who.id, dealId: target.dealId, organizationId: target.organizationId ?? null, who: who.name, when, minutes, said, nextAction: next, nextDate, kind, allowOverlap });
+      const r = await logCall({ contactId: fixed ? target.contactId : who.id, dealId: target.dealId, linkDealId: target.dealId ? null : linkDeal, organizationId: target.organizationId ?? null, who: who.name, when, minutes, said, nextAction: next, nextDate, kind, allowOverlap });
       if (!r.ok) return r.overlap ? setOverlap(r.error) : setError(r.error);
       // Saved as the calendar meeting with this person: the window stays to say so.
       if (r.tied) setTied(r.tied);
@@ -109,6 +113,14 @@ function CallForm({ target, today, tz, onOpenChange, onSaved, kind }: { kind: Lo
         ) : (
           <NamePicker id={`${ids}-who`} value={who} onChange={setWho} options={people ?? []} loading={!people} addLabel={(t) => `Add "${t}" to Contacts`} placeholder={kind === "meeting" ? "The person you met with" : "The person you spoke with"} testId="call-who-pick" inputTestId="call-who" />
         )}
+        {!target.dealId && !target.organizationId ? (
+          <>
+            <label htmlFor={`${ids}-deal`} className={LABEL}>
+              Deal
+            </label>
+            <DealField id={`${ids}-deal`} contactId={fixed ? target.contactId : (who?.id ?? null)} value={linkDeal} onChange={setLinkDeal} className={INPUT} testId="call-deal" />
+          </>
+        ) : null}
         <label htmlFor={`${ids}-when`} className={LABEL}>
           Date and time
         </label>

@@ -3,6 +3,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Row } from "@/lib/types";
 import { brokerText, rolesWithBroker, type BrokerChoices, type BrokerPick, type DealBrokerLinks } from "@/lib/work/broker-links";
 import { roleLabel } from "@/lib/work/outreach";
+import { loadPipelineOfKind } from "@/lib/work/data";
+import { displayName } from "@/lib/work/names";
+import { isLinkable, type LinkRecord } from "@/lib/work/deal-of-contact";
 
 /**
  * Broker links, the database side (push K, Bram 2026-11-24; claude/2026-11-24-broker-links-build-plan.md): the people
@@ -140,4 +143,26 @@ export async function saveDealBrokerLinks(sb: SupabaseClient, ownerId: string, i
 export async function attachPersonlessCalls(sb: SupabaseClient, ownerId: string, dealId: string, contactId: string): Promise<number> {
   const { data } = await sb.from("communications").update({ contact_id: contactId, is_outreach: true }).eq("owner_id", ownerId).eq("pipeline_item_id", dealId).is("contact_id", null).in("method", ["call", "meeting", "video"]).select("id");
   return ((data ?? []) as Row[]).length;
+}
+
+/**
+ * Release 2b (Bram, 2026-12-04): every open deal, job and consulting lead a call, a meeting or an email can be linked
+ * to (the same records Log work offers on End of day), each with its Broker and Associate so the box can put a
+ * person's own deals first. Read when the box opens, so pages load no slower.
+ */
+export async function loadLinkRecords(sb: SupabaseClient, ownerId: string): Promise<LinkRecord[]> {
+  const [acq, job, con, { data }] = await Promise.all([
+    loadPipelineOfKind(sb, ownerId, "acquisition"),
+    loadPipelineOfKind(sb, ownerId, "job"),
+    loadPipelineOfKind(sb, ownerId, "consulting"),
+    sb.from("pipeline_items").select("id,name,company_name,pipeline_id,status,stage_id,screened,primary_contact_id,broker_associate_contact_id").eq("owner_id", ownerId).eq("status", "open").limit(5000),
+  ]);
+  const trackOf = new Map<string, string>();
+  if (acq) trackOf.set(String(acq.id), "Acquisition");
+  if (job) trackOf.set(String(job.id), "Job search");
+  if (con) trackOf.set(String(con.id), "Consulting");
+  return ((data ?? []) as Row[])
+    .filter((r) => isLinkable(r) && trackOf.has(String(r.pipeline_id)))
+    .map((r) => ({ id: String(r.id), name: displayName({ name: String(r.name), companyName: (r.company_name as string | null) ?? null }), track: trackOf.get(String(r.pipeline_id))!, brokerId: r.primary_contact_id ? String(r.primary_contact_id) : null, associateId: r.broker_associate_contact_id ? String(r.broker_associate_contact_id) : null }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }

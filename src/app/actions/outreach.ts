@@ -195,6 +195,12 @@ type LogCallInput = {
   contactId: string | null;
   /** The deal the call was about (prefilled on a deal page). */
   dealId: string | null;
+  /**
+   * Release 2b (Bram, 2026-12-04): the deal, job or lead chosen in the window's Deal field (a call logged from a
+   * person's page or from End of day). The entry is linked to it and shows on its timeline; the outcome stays the
+   * person's next follow-up, as for any call logged on a person.
+   */
+  linkDealId?: string | null;
   /** Push B: the organization's page the call was logged from. */
   organizationId?: string | null;
   /** Who, as typed, when there is no contact record. */
@@ -258,6 +264,14 @@ export async function logCall(input: LogCallInput): Promise<{ ok: true; commId: 
     if (!deal) return fail("This deal was not found.");
   }
 
+  let link: string | null = null;
+  if (!deal && input.linkDealId) {
+    if (!UUID.test(input.linkDealId)) return fail("This deal was not found.");
+    const { data } = await sb.from("pipeline_items").select("id").eq("owner_id", ctx.ownerId).eq("id", input.linkDealId).eq("status", "open").maybeSingle();
+    if (!data) return fail("This deal was not found, or it is closed. Choose another deal, or No deal.");
+    link = String((data as Row).id);
+  }
+
   const minutesRaw = Number(String(input.minutes ?? "").replace(/[^\d.]/g, ""));
   const minutes = Number.isFinite(minutesRaw) && minutesRaw > 0 ? Math.min(1440, Math.round(minutesRaw)) : null;
   // The drawer's time is to the minute. A call logged in the current minute is logged as of now (to the second), so it
@@ -299,14 +313,14 @@ export async function logCall(input: LogCallInput): Promise<{ ok: true; commId: 
     summary: said,
     is_outreach: true,
     purpose: deal ? "general" : person.is_consulting_lead ? "consulting" : person.is_deal_source ? "deal_sourcing" : "general",
-    pipeline_item_id: deal?.id ?? null,
+    pipeline_item_id: deal?.id ?? link,
     call_minutes: minutes,
     call_outcome: next,
   };
   let data: { id: string };
   if (sameEvent && onRecord) {
     // The calendar meeting is already on record: it takes what was typed, and from now on it is a meeting logged by hand.
-    const patch: Row = { calendar_event_id: sameEvent.eventId, summary: said, call_outcome: next, ...(deal ? { pipeline_item_id: deal.id } : {}) };
+    const patch: Row = { calendar_event_id: sameEvent.eventId, summary: said, call_outcome: next, ...(deal ? { pipeline_item_id: deal.id } : link ? { pipeline_item_id: link } : {}) };
     const { error } = await sb.from("communications").update(patch).eq("owner_id", ctx.ownerId).eq("id", onRecord);
     if (error) return notSaved(error);
     data = { id: onRecord };
@@ -318,6 +332,7 @@ export async function logCall(input: LogCallInput): Promise<{ ok: true; commId: 
   }
   const tied = sameEvent ? `This ${meeting ? "meeting" : "call"} is already on your calendar ("${sameEvent.title}", ${spanWords(sameEvent.start, sameEvent.minutes, ctx.tz)}), so it is saved as that one meeting. What you typed is on it.` : undefined;
   if (deal) await sb.from("record_links").insert({ owner_id: ctx.ownerId, from_type: "communications", from_id: data.id, to_type: "pipeline_items", to_id: deal.id, relation: "concerns" });
+  if (link) await sb.from("record_links").insert({ owner_id: ctx.ownerId, from_type: "communications", from_id: data.id, to_type: "pipeline_items", to_id: link, relation: "concerns" });
   const date = input.nextDate === "none" ? null : DATE.test(String(input.nextDate ?? "")) ? String(input.nextDate) : "keep";
   // The outcome on a person: the next follow-up. On a deal: the next action.
   if (!deal && !org) {

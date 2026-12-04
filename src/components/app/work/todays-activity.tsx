@@ -11,6 +11,7 @@ import { Drawer } from "@/components/app/work/drawer";
 import { ListingsReviewedButton } from "@/components/app/work/listings-reviewed";
 import { ROW_BUTTON_BASE, RowButton, WorkCard } from "@/components/app/work/ui";
 import { cn } from "@/lib/utils";
+import { LINK_TRACK_LABEL } from "@/lib/work/deal-of-contact";
 
 /**
  * Today's activity on End of day (Bram, 2026-11-16, release 3b): one list of the day from what the app recorded, the
@@ -29,6 +30,8 @@ export function TodaysActivityCard({ day, rows, dropped, targets, closed }: { da
   // Report counts release 2 (2026-12-04): the rows whose deal is being chosen again ("Change deal"), and the row being saved.
   const [picking, setPicking] = useState<Set<string>>(() => new Set());
   const [dealBusy, setDealBusy] = useState<string | null>(null);
+  // Release 2b: the rows whose list of every other open deal is showing ("Another deal").
+  const [others, setOthers] = useState<Set<string>>(() => new Set());
   const [off, setOff] = useState<Set<string>>(() => new Set(dropped));
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -132,7 +135,7 @@ export function TodaysActivityCard({ day, rows, dropped, targets, closed }: { da
                       )}
                     </span>
                   ) : null}
-                  {!closed && !isOff && r.dealChoices?.length ? (
+                  {!closed && !isOff && r.dealChoices ? (
                     (r.dealChoices.length > 1 && !r.dealId && !r.noDeal) || picking.has(r.id) ? (
                       <span className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="activity-deal-ask">
                         <span className="mr-1 text-[12px] font-semibold text-amber-800">Which deal?</span>
@@ -141,13 +144,45 @@ export function TodaysActivityCard({ day, rows, dropped, targets, closed }: { da
                             {d.name}
                           </button>
                         ))}
+                        {/* Release 2b: any other open deal, job or lead (the records Log work offers). With the
+                            person's own deals on buttons, the list opens on "Another deal". */}
+                        {r.dealChoices.length && !others.has(r.id) ? (
+                          <button type="button" disabled={dealBusy === r.id} onClick={() => setOthers((s) => new Set(s).add(r.id))} className="h-7 rounded-full border border-input bg-white px-2.5 text-[12px] font-medium text-slate-800 hover:border-primary-strong disabled:opacity-60" data-testid="activity-deal-more">
+                            Another deal
+                          </button>
+                        ) : (
+                        <select
+                          aria-label={`Another deal for ${r.text}`}
+                          value=""
+                          disabled={dealBusy === r.id}
+                          onChange={(e) => {
+                            if (e.target.value) pickDeal(r.id, e.target.value);
+                          }}
+                          className="h-7 max-w-[190px] rounded-full border border-input bg-white px-2 text-[12px] font-medium text-slate-800 hover:border-primary-strong disabled:opacity-60"
+                          data-testid="activity-deal-other"
+                        >
+                          <option value="">Choose a deal</option>
+                          {Object.keys(LINK_TRACK_LABEL).map((track) => {
+                            const items = targets.filter((t) => t.track === track && !r.dealChoices!.some((d) => d.id === t.id));
+                            return items.length ? (
+                              <optgroup key={track} label={LINK_TRACK_LABEL[track]}>
+                                {items.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ) : null;
+                          })}
+                        </select>
+                        )}
                         <button type="button" disabled={dealBusy === r.id} onClick={() => pickDeal(r.id, null)} className="h-7 rounded-full border border-input bg-white px-2.5 text-[12px] font-medium text-slate-600 hover:border-primary-strong disabled:opacity-60" data-testid="activity-deal-none">
                           No deal
                         </button>
                       </span>
                     ) : (
                       <button type="button" onClick={() => setPicking((s) => new Set(s).add(r.id))} className="mt-0.5 block text-[12px] font-medium text-primary-strong hover:underline" data-testid="activity-deal-change">
-                        {r.dealId ? "Change deal" : "Put on a deal"}
+                        {r.dealId ? "Change deal" : "Link to deal"}
                       </button>
                     )
                   ) : null}

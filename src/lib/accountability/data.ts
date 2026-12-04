@@ -35,7 +35,7 @@ import { loadPriorities, type PrioritiesData } from "@/lib/work/priorities-data"
 import { buildTracks, partnerName, pipelineWithWorked } from "@/lib/accountability/report-v8";
 import { cleanDrafts, DRAFTS_KEY, type DraftRecord, type ReportDrafts } from "@/lib/accountability/report-drafts";
 import { ACTIVITY_CALENDAR_KEY, ACTIVITY_DROPPED_KEY, ACTIVITY_NO_DEAL_KEY, cleanCalendarRows, cleanDropped, sortActivity, uniqueIds, type ActivityRow } from "@/lib/accountability/activity";
-import { dealsOfPerson, type OpenDeal } from "@/lib/work/deal-of-contact";
+import { dealsOfPerson, isLinkable, type OpenDeal } from "@/lib/work/deal-of-contact";
 import { buildWorked, keptBoxDetail, rowsByRecord, rowWords, type TodayCountDetail } from "@/lib/accountability/report-worked";
 import { nextWorkDay } from "@/lib/work-week";
 import { dayTotal, reviewedRows, toEntry, type ReviewedEntry } from "@/lib/accountability/listings-reviewed";
@@ -551,7 +551,7 @@ export function buildEndOfDay(i: { targets: Target[]; bundle: FactsBundle; row: 
     return r ? displayName({ name: String(r.name), companyName: (r.company_name as string | null) ?? null }) : null;
   };
   // Report counts release 2 (2026-12-04): the open deals a person is the Broker or the Associate on, to choose among.
-  const openDeals: OpenDeal[] = bundle.raw.items.filter((r) => r.status === "open").map((r) => ({ id: String(r.id), name: String(r.name ?? ""), companyName: (r.company_name as string | null) ?? null, brokerId: r.primary_contact_id ? String(r.primary_contact_id) : null, associateId: r.broker_associate_contact_id ? String(r.broker_associate_contact_id) : null }));
+  const openDeals: OpenDeal[] = bundle.raw.items.filter(isLinkable).map((r) => ({ id: String(r.id), name: String(r.name ?? ""), companyName: (r.company_name as string | null) ?? null, brokerId: r.primary_contact_id ? String(r.primary_contact_id) : null, associateId: r.broker_associate_contact_id ? String(r.broker_associate_contact_id) : null }));
   const noDeal = new Set(row.activityNoDeal);
   const trackOf = (r: Row) => (String(r.pipeline_id) === String(bundle.raw.jobId) ? "Job search" : String(r.pipeline_id) === String(bundle.raw.conId) ? "Consulting" : "Acquisition");
   const activity: ActivityRow[] = sortActivity(uniqueIds([
@@ -570,7 +570,7 @@ export function buildEndOfDay(i: { targets: Target[]; bundle: FactsBundle; row: 
         const text = kind === "work" ? `${subject || "Work"}${mins}` : kind === "email" ? `Email to ${who ?? "someone not on Contacts"}${subject ? `: ${subject}` : ""}` : `${subject || `${kind === "meeting" ? "Meeting" : "Call"}${who ? ` with ${who}` : ""}`}${mins}`;
         const rowId = commRowId(c);
         const choices = kind !== "work" && c.contact_id ? dealsOfPerson(openDeals, String(c.contact_id)).map((d) => ({ id: d.id, name: itemName(d.id) ?? d.name })) : [];
-        return { id: rowId, kind, text, record: about ?? who, time: timeOf(c.occurred_at), href: c.pipeline_item_id ? recordHref({ kind: "deal", id: String(c.pipeline_item_id) }) : c.contact_id ? recordHref({ kind: "person", id: String(c.contact_id) }) : null, ...(choices.length ? { dealChoices: choices, dealId: c.pipeline_item_id ? String(c.pipeline_item_id) : null, noDeal: noDeal.has(rowId) } : {}) };
+        return { id: rowId, kind, text, record: about ?? who, time: timeOf(c.occurred_at), href: c.pipeline_item_id ? recordHref({ kind: "deal", id: String(c.pipeline_item_id) }) : c.contact_id ? recordHref({ kind: "person", id: String(c.contact_id) }) : null, ...(kind !== "work" ? { dealChoices: choices, dealId: c.pipeline_item_id ? String(c.pipeline_item_id) : null, noDeal: noDeal.has(rowId) } : {}) };
       }),
     ...bundle.raw.notes
       .filter((n) => local(String(n.created_at)) === day && n.body)

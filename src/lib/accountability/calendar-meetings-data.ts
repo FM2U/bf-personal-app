@@ -6,7 +6,7 @@ import { isMissingSchemaError } from "@/lib/schema-guard";
 import type { Row } from "@/lib/types";
 import { ACTIVITY_CALENDAR_KEY, ACTIVITY_DROPPED_KEY, cleanCalendarRows, cleanDropped, type ActivityRow } from "@/lib/accountability/activity";
 import { AUTO, calendarEvents, localInstant, planCalendarMeetings, type CalendarEvent, type DayComm } from "@/lib/accountability/calendar-meetings";
-import { dealsOfPerson, type OpenDeal } from "@/lib/work/deal-of-contact";
+import { dealsOfPerson, isLinkable, type OpenDeal } from "@/lib/work/deal-of-contact";
 
 /**
  * Calendar meetings on record, the database side (push K, Bram 2026-11-24 3:22 pm;
@@ -63,8 +63,8 @@ export async function syncCalendarMeetings(sb: SupabaseClient, ctx: Ctx, day: st
     const orgOf = new Map(((people ?? []) as Row[]).map((p) => [String(p.id).toLowerCase(), p.organization_id ? String(p.organization_id) : null]));
     // Report counts release 2 (Bram, 2026-12-04): an event whose title names no deal goes on the deal its person is
     // the Broker or the Associate on, when that is exactly one open deal (several: the row asks "Which deal?").
-    const { data: items } = plan.create.some((e) => !e.dealId && e.contactId) ? await sb.from("pipeline_items").select("id,name,primary_contact_id,broker_associate_contact_id").eq("owner_id", ctx.ownerId).eq("status", "open").limit(5000) : { data: [] };
-    const deals: OpenDeal[] = ((items ?? []) as Row[]).map((r) => ({ id: String(r.id), name: String(r.name ?? ""), brokerId: r.primary_contact_id ? String(r.primary_contact_id) : null, associateId: r.broker_associate_contact_id ? String(r.broker_associate_contact_id) : null }));
+    const { data: items } = plan.create.some((e) => !e.dealId && e.contactId) ? await sb.from("pipeline_items").select("id,name,status,stage_id,screened,primary_contact_id,broker_associate_contact_id").eq("owner_id", ctx.ownerId).eq("status", "open").limit(5000) : { data: [] };
+    const deals: OpenDeal[] = ((items ?? []) as Row[]).filter(isLinkable).map((r) => ({ id: String(r.id), name: String(r.name ?? ""), brokerId: r.primary_contact_id ? String(r.primary_contact_id) : null, associateId: r.broker_associate_contact_id ? String(r.broker_associate_contact_id) : null }));
     for (const e of plan.create) {
       // A person who is no longer on Contacts: the meeting stays on the deal alone, or is not saved.
       const contactId = e.contactId && orgOf.has(e.contactId) ? e.contactId : null;

@@ -23,9 +23,9 @@ export type ActivityRow = {
   /** A calendar row about a deal, job or lead named in its title (release 4): the record's page, also when the link goes to a person. */
   recordHref?: string | null;
   /**
-   * Report counts release 2 (Bram, 2026-12-04): a call, meeting or email with a person who is the Broker or the
-   * Associate on open deals: those deals, to choose among ("Which deal?" when there are several and the row is on
-   * none; "Change deal" otherwise).
+   * Report counts release 2 and 2b (Bram, 2026-12-04): on a call, a meeting or an email, the open deals its person is
+   * the Broker or the Associate on (often none). The row shows "Which deal?" when there are several and it is on none,
+   * "Link to deal" when it is on none, "Change deal" when it is on one; any open deal can be chosen.
    */
   dealChoices?: { id: string; name: string }[];
   /** The deal the row is on now (with dealChoices). */

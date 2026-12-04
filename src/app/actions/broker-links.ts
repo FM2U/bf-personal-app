@@ -5,7 +5,8 @@ import { requireOwner } from "@/lib/auth";
 import type { Row } from "@/lib/types";
 import { loadWorkPipeline } from "@/lib/work/data";
 import { proposeLink, type BrokerChoices, type BrokerPick, type BrokerProposal } from "@/lib/work/broker-links";
-import { attachPersonlessCalls, DB_UPDATE_NOTICE_PUSH_K, hasPushK, loadBrokerChoices, saveDealBrokerLinks } from "@/lib/work/broker-links-data";
+import { attachPersonlessCalls, DB_UPDATE_NOTICE_PUSH_K, hasPushK, loadBrokerChoices, loadLinkRecords, saveDealBrokerLinks } from "@/lib/work/broker-links-data";
+import type { LinkRecord } from "@/lib/work/deal-of-contact";
 
 /**
  * Broker links (push K, Bram 2026-11-24; claude/2026-11-24-broker-links-build-plan.md): what the Broker, Associate and
@@ -21,6 +22,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function brokerChoices(): Promise<{ ok: true; choices: BrokerChoices } | Fail> {
   const { supabase, ownerId } = await requireOwner();
   return { ok: true, choices: await loadBrokerChoices(supabase, ownerId) };
+}
+
+/**
+ * Release 2b (Bram, 2026-12-04): the open deals, jobs and leads the Deal field offers in the Log a call, Log a meeting
+ * and Email windows (read when the window opens).
+ */
+export async function dealLinkChoices(): Promise<{ ok: true; records: LinkRecord[] } | Fail> {
+  const { supabase, ownerId } = await requireOwner();
+  try {
+    return { ok: true, records: await loadLinkRecords(supabase, ownerId) };
+  } catch {
+    return fail("The deals could not be read. Close this window and try again.");
+  }
 }
 
 /** The open deals whose broker is typed text with no person and no brokerage linked. */

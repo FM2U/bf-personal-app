@@ -15,6 +15,15 @@ import { mentions } from "@/lib/accountability/activity";
 
 export type OpenDeal = { id: string; name: string; companyName?: string | null; brokerId?: string | null; associateId?: string | null };
 
+/**
+ * A record a call, a meeting or an email can be on: open, in a stage, and not a listing still waiting in Screen
+ * listings (the same records Log work offers). Release 2b: one rule for the row's choices, the Deal field, the
+ * calendar meetings and the emails brought in from Gmail.
+ */
+export function isLinkable(r: { status?: unknown; stage_id?: unknown; screened?: unknown }): boolean {
+  return r.status === "open" && !!r.stage_id && r.screened !== false;
+}
+
 const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 /** The open deals a person is the Broker or the Associate on, in the order given. */
@@ -41,4 +50,28 @@ export function dealFor(i: { text?: string | null; contactId?: string | null; th
   const own = dealsOfPerson(i.deals, i.contactId);
   if (own.length === 1) return { dealId: own[0].id, ask: [] };
   return { dealId: null, ask: own.length > 1 ? own : [] };
+}
+
+/**
+ * Release 2b (Bram, 2026-12-04 3:51 pm): the records a call, a meeting or an email can be linked to, as the Deal
+ * field and "Link to deal" offer them: the person's own deals first (the open records the person is the Broker or
+ * the Associate on), then every other open record under its track ("Acquisition", "Job search", "Consulting").
+ */
+export type LinkRecord = { id: string; name: string; track: string; brokerId?: string | null; associateId?: string | null };
+
+export const LINK_TRACK_LABEL: Record<string, string> = { Acquisition: "Deals", "Job search": "Job search", Consulting: "Consulting" };
+
+export function linkChoices(records: readonly LinkRecord[], contactId: string | null | undefined): { own: LinkRecord[]; groups: { label: string; items: LinkRecord[] }[] } {
+  const own = contactId ? records.filter((r) => same(r.brokerId, contactId) || same(r.associateId, contactId)) : [];
+  const mine = new Set(own.map((r) => r.id));
+  const groups = Object.keys(LINK_TRACK_LABEL)
+    .map((track) => ({ label: LINK_TRACK_LABEL[track], items: records.filter((r) => r.track === track && !mine.has(r.id)) }))
+    .filter((g) => g.items.length > 0);
+  return { own, groups };
+}
+
+/** The record the Deal field starts on: the person's one open deal, else none. */
+export function linkDefault(records: readonly LinkRecord[], contactId: string | null | undefined): string | null {
+  const { own } = linkChoices(records, contactId);
+  return own.length === 1 ? own[0].id : null;
 }

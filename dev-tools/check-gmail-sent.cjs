@@ -90,7 +90,7 @@ const post = async (p, body) => (await fetch(`${GOOGLE}${p}`, { method: "POST", 
     [mark, rita] = brokers;
     [sam, fay] = others;
     await db.query("update contacts set relationship_group = 'friend', outreach_role = null, second_role = null, purposes = '{}' where id = $1", [fay.id]);
-    const deals = await all("select i.id, i.name from pipeline_items i join pipelines p on p.id = i.pipeline_id where i.status = 'open' and p.kind = 'acquisition' order by i.name limit 4");
+    const deals = await all("select i.id, i.name from pipeline_items i join pipelines p on p.id = i.pipeline_id where i.status = 'open' and p.kind = 'acquisition' and i.stage_id is not null and i.screened is distinct from false order by i.name limit 4");
     assert(deals.length === 4, "the sample data lacks four open deals");
     [d1, d2, d3, d4] = deals;
     await db.query("update pipeline_items set primary_contact_id = null where primary_contact_id = any($1)", [[mark.id, rita.id, sam.id, fay.id]]);
@@ -146,6 +146,13 @@ const post = async (p, body) => (await fetch(`${GOOGLE}${p}`, { method: "POST", 
     const names = await ask.getByTestId("activity-deal-pick").allInnerTexts();
     assert(names.length === 2 && names.some((n) => n.includes(d2.name)) && names.some((n) => n.includes(d3.name)), `the deals offered: ${names.join(" | ")}`);
     assert((await rowOf(`Email to ${mark.name}: Questions on the numbers`).getByTestId("activity-deal-ask").count()) === 0, "the email to the broker on one deal asks too");
+    // Release 2b: "Another deal" opens the list of every other open deal, job and lead (the person's own are the buttons).
+    assert((await ask.getByTestId("activity-deal-other").count()) === 0, "the list of every deal shows before Another deal is clicked");
+    await ask.getByTestId("activity-deal-more").click();
+    const other = ask.getByTestId("activity-deal-other");
+    await other.waitFor();
+    const offered = await other.locator("option").evaluateAll((els) => els.map((e) => e.value));
+    assert(offered.includes(d1.id) && !offered.includes(d2.id) && !offered.includes(d3.id), "Another deal does not list the other open deals only");
     if (SHOTS) await page.getByTestId("eod-activity").screenshot({ path: path.join(SHOTS, "which-deal.png") });
     await ask.locator(`[data-testid=activity-deal-pick][data-deal="${d3.id}"]`).click();
     await until(async () => (await one("select pipeline_item_id from communications where sent_from_gmail and subject = 'Quick catch-up'")).pipeline_item_id === d3.id, "the pick was not saved on the email");
@@ -162,7 +169,7 @@ const post = async (p, body) => (await fetch(`${GOOGLE}${p}`, { method: "POST", 
     await eod(false);
     const last = rowOf(`Email to ${rita.name}: Quick catch-up`);
     assert((await last.getByTestId("activity-deal-ask").count()) === 0, "the row asks again after No deal");
-    assert((await last.getByTestId("activity-deal-change").innerText()).trim() === "Put on a deal", "the row has no way to put it on a deal later");
+    assert((await last.getByTestId("activity-deal-change").innerText()).trim() === "Link to deal", "the row has no way to link it to a deal later");
   });
 
   await step("A calendar meeting that has ended with the broker of one deal is saved on that deal though its title does not name the deal; with the person on two deals the Meeting row asks Which deal?", async () => {
@@ -181,6 +188,77 @@ const post = async (p, body) => (await fetch(`${GOOGLE}${p}`, { method: "POST", 
     await row.getByTestId("activity-deal-ask").waitFor();
     await row.locator(`[data-testid=activity-deal-pick][data-deal="${d2.id}"]`).click();
     await until(async () => (await one("select pipeline_item_id from communications where calendar_event_id like 'auto:%' and contact_id = $1", [rita.id])).pipeline_item_id === d2.id, "the pick was not saved on the meeting");
+  });
+
+  // ---------- Release 2b (Bram, 2026-12-04 3:51 pm; claude/2026-12-04-report-counts-release-2b-build-plan.md) ----------
+  const dealOf = async (sql, args) => (await one(sql, args))?.pipeline_item_id ?? null;
+  await step("Log a call from a person's page: the Deal field starts on the person's one open deal and the call is saved on that deal; the outcome stays the person's next follow-up and the deal's next action is not changed", async () => {
+    const before = await one("select next_action from pipeline_items where id = $1", [d1.id]);
+    await open(`/work/people/${mark.id}`);
+    await page.getByTestId("person-page-log-call").click();
+    const field = page.getByTestId("call-deal");
+    await until(async () => (await field.inputValue()) === d1.id, `the Deal field shows "${await field.inputValue().catch(() => "?")}"`);
+    await page.getByTestId("call-said").fill("He will send the tax returns.");
+    await page.getByTestId("call-next").fill("Check the tax returns arrived");
+    if (SHOTS) await page.getByTestId("log-call-drawer").screenshot({ path: path.join(SHOTS, "deal-field.png") });
+    await page.getByTestId("call-save").click();
+    await until(async () => (await dealOf("select pipeline_item_id from communications where contact_id = $1 and method = 'call' and summary = 'He will send the tax returns.'", [mark.id])) === d1.id, "the call was not saved on the person's deal");
+    assert((await one("select follow_up_note from contacts where id = $1", [mark.id])).follow_up_note === "Check the tax returns arrived", "the outcome is not the person's next follow-up");
+    assert((await one("select next_action from pipeline_items where id = $1", [d1.id])).next_action === before.next_action, "the deal's next action changed");
+  });
+
+  await step("Log a meeting with a person on two deals: the Deal field starts on No deal and lists that person's deals first; the deal chosen is saved. A person on no deal: No deal, saved on the person only", async () => {
+    await open(`/work/people/${rita.id}`);
+    await page.getByTestId("person-page-log-meeting").click();
+    const field = page.getByTestId("call-deal");
+    await until(async () => (await field.locator("optgroup").count()) > 0, "the Deal field never listed the deals");
+    assert((await field.inputValue()) === "", "the Deal field picked a deal for a person on two");
+    const first = field.locator("optgroup").first();
+    assert((await first.getAttribute("label")) === "This person's deals" && (await first.locator("option").count()) === 2, "the person's two deals are not listed first");
+    await field.selectOption(d3.id);
+    await page.getByTestId("call-said").fill("Walked through both listings.");
+    await page.getByTestId("call-save").click();
+    // A meeting at this moment may be the calendar lunch that ended 20 minutes ago: either way it is saved on the deal chosen.
+    await until(async () => (await all("select 1 from communications where contact_id = $1 and summary = 'Walked through both listings.' and pipeline_item_id = $2", [rita.id, d3.id])).length === 1, "the meeting was not saved on the deal chosen");
+    await open(`/work/people/${sam.id}`);
+    await page.getByTestId("person-page-log-call").click();
+    const none = page.getByTestId("call-deal");
+    await until(async () => (await none.locator("optgroup").count()) > 0, "the Deal field never listed the deals");
+    assert((await none.inputValue()) === "" && (await none.locator("optgroup").first().getAttribute("label")) === "Deals", "a person on no deal does not start on No deal with every deal listed");
+    await page.getByTestId("call-said").fill("Asked who knows the owner.");
+    await page.getByTestId("call-save").click();
+    await until(async () => (await all("select 1 from communications where contact_id = $1 and summary = 'Asked who knows the owner.' and pipeline_item_id is null", [sam.id])).length === 1, "the call with no deal was not saved on the person only");
+  });
+
+  await step("End of day: a call with a person on no deal shows Link to deal; any open deal can be chosen from the list, and the call is then on that deal", async () => {
+    await eod(false);
+    const row = page.getByTestId("activity-row").filter({ hasText: `Call with ${sam.name}` }).first();
+    const link = row.getByTestId("activity-deal-change");
+    assert((await link.innerText()).trim() === "Link to deal", await link.innerText());
+    await link.click();
+    const other = row.getByTestId("activity-deal-other");
+    assert((await other.locator("optgroup").first().getAttribute("label")) === "Deals", "the list has no Deals heading");
+    if (SHOTS) await row.screenshot({ path: path.join(SHOTS, "link-to-deal.png") });
+    await other.selectOption(d4.id);
+    await until(async () => (await dealOf("select pipeline_item_id from communications where contact_id = $1 and summary = 'Asked who knows the owner.'", [sam.id])) === d4.id, "the deal chosen was not saved on the call");
+    await eod(false);
+    assert((await page.getByTestId("activity-row").filter({ hasText: `Call with ${sam.name}` }).first().getByTestId("activity-deal-change").innerText()).trim() === "Change deal", "the row does not read Change deal once it is on a deal");
+  });
+
+  await step("The Email window: the Deal field starts on the person's one open deal, and the email sent is saved on that deal", async () => {
+    await open(`/work/people/${mark.id}`);
+    await page.getByTestId("person-page-email").click();
+    const field = page.getByTestId("compose-deal");
+    await until(async () => (await field.inputValue()) === d1.id, "the Email window's Deal field is not on the person's deal");
+    await page.getByTestId("compose-subject").fill("Tax returns");
+    await page.locator("[contenteditable=true]").first().fill("Thanks for the call. Please send the three years of returns.");
+    if (SHOTS) await page.getByTestId("compose-dialog").screenshot({ path: path.join(SHOTS, "email-deal-field.png") });
+    await page.getByTestId("send-now").click();
+    await page.getByTestId("send-confirm").click();
+    await until(async () => (await dealOf("select pipeline_item_id from communications where contact_id = $1 and method = 'email' and subject = 'Tax returns'", [mark.id])) === d1.id, "the email was not saved on the deal");
+    // The same email is now in Gmail's Sent mail: a new read must not bring it in a second time.
+    await eod();
+    assert((await all("select 1 from communications where subject = 'Tax returns'")).length === 1, "the email written in the app was brought in again from Gmail");
   });
 
   await step("Without the Gmail permission: End of day says emails from Gmail are not counted, with a Reconnect Google link; nothing else breaks; with the permission back the line is gone", async () => {

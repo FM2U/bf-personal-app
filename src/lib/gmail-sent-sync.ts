@@ -8,7 +8,7 @@ import { parseAddresses, planSentEmails, sentQueries, shouldCheckSent, type Sent
 import { isMissingSchemaError } from "@/lib/schema-guard";
 import { localInstant } from "@/lib/accountability/calendar-meetings";
 import { thisWeekOf, weekCountFrom } from "@/lib/work-week";
-import { dealFor, type OpenDeal } from "@/lib/work/deal-of-contact";
+import { dealFor, isLinkable, type OpenDeal } from "@/lib/work/deal-of-contact";
 import type { Row } from "@/lib/types";
 
 /**
@@ -90,10 +90,10 @@ export async function syncSentEmails(sb: SupabaseClient, c: { ownerId: string; t
     // The deal: named in the subject, the conversation's deal, or the person's one open deal (deal-of-contact.ts).
     const threads = [...new Set(rows.map((r) => r.threadId))];
     const [{ data: items }, { data: threadRows }] = await Promise.all([
-      sb.from("pipeline_items").select("id,name,company_name,primary_contact_id,broker_associate_contact_id").eq("owner_id", c.ownerId).eq("status", "open").limit(5000),
+      sb.from("pipeline_items").select("id,name,company_name,status,stage_id,screened,primary_contact_id,broker_associate_contact_id").eq("owner_id", c.ownerId).eq("status", "open").limit(5000),
       sb.from("communications").select("gmail_thread_id,pipeline_item_id").eq("owner_id", c.ownerId).in("gmail_thread_id", threads).not("pipeline_item_id", "is", null).limit(2000),
     ]);
-    const deals: OpenDeal[] = ((items ?? []) as Row[]).map((r) => ({ id: String(r.id), name: String(r.name ?? ""), companyName: (r.company_name as string | null) ?? null, brokerId: r.primary_contact_id ? String(r.primary_contact_id) : null, associateId: r.broker_associate_contact_id ? String(r.broker_associate_contact_id) : null }));
+    const deals: OpenDeal[] = ((items ?? []) as Row[]).filter(isLinkable).map((r) => ({ id: String(r.id), name: String(r.name ?? ""), companyName: (r.company_name as string | null) ?? null, brokerId: r.primary_contact_id ? String(r.primary_contact_id) : null, associateId: r.broker_associate_contact_id ? String(r.broker_associate_contact_id) : null }));
     const open = new Set(deals.map((d) => d.id));
     const threadDeal = new Map<string, string>();
     for (const t of (threadRows ?? []) as Row[]) if (!threadDeal.has(String(t.gmail_thread_id))) threadDeal.set(String(t.gmail_thread_id), String(t.pipeline_item_id));

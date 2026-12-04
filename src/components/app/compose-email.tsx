@@ -21,6 +21,7 @@ import { AiFieldStar } from "@/components/app/work/ask-ai";
 import { Thinking } from "@/components/app/work/ui";
 import { STATUS_BOX, STATUS_TEXT } from "@/lib/status";
 import { cn } from "@/lib/utils";
+import { DealField } from "@/components/app/work/deal-field";
 
 const TYPED = "__typed";
 const LABEL = "clamp-1 text-sm font-medium leading-5 text-slate-800";
@@ -56,6 +57,9 @@ export function ComposeEmailDialog({
   // The Message box holds formatted text (editor HTML); `body` is its plain text version.
   const [bodyHtml, setBodyHtml] = useState(() => (initial?.body ? textToEditorHtml(initial.body) : ""));
   const body = useMemo(() => emailBodyHtmlToText(bodyHtml), [bodyHtml]);
+  // Release 2b (Bram, 2026-12-04): the deal the email is linked to. Written from a deal's page: that deal. Anywhere
+  // else: the person's one open deal, or the deal chosen in the Deal field.
+  const [dealId, setDealId] = useState<string | null>(setup.pipelineItemId);
   const [instruction, setInstruction] = useState("");
   const [aiError, setAiError] = useState<string | null>(null);
   const [writing, startWriting] = useTransition();
@@ -81,6 +85,7 @@ export function ComposeEmailDialog({
   function reset() {
     setTo(setup.defaultTo);
     setToTouched(false);
+    setDealId(setup.pipelineItemId);
     setSubject(initial?.subject ?? "");
     setBodyHtml(initial?.body ? textToEditorHtml(initial.body) : "");
     setInstruction("");
@@ -100,7 +105,7 @@ export function ComposeEmailDialog({
   function writeWithAI() {
     setAiError(null);
     startWriting(async () => {
-      const r = await writeEmailWithAI({ to, contactId, pipelineItemId: setup.pipelineItemId, organizationId: setup.organizationId, instruction, subject: "", body: "" });
+      const r = await writeEmailWithAI({ to, contactId, pipelineItemId: dealId, organizationId: setup.organizationId, instruction, subject: "", body: "" });
       if (!r.ok) return setAiError(r.error);
       setSubject(r.subject);
       // The AI writes "- " bullets; the Message box shows them as a real list (the same rule as the email).
@@ -108,7 +113,7 @@ export function ComposeEmailDialog({
     });
   }
 
-  const context = { contactId, pipelineItemId: setup.pipelineItemId, organizationId: setup.organizationId, threadId: setup.threadId ?? null };
+  const context = { contactId, pipelineItemId: dealId, organizationId: setup.organizationId, threadId: setup.threadId ?? null };
   const toError = (toTouched || !!to) && toProblem ? toProblem : null;
 
   return (
@@ -231,6 +236,13 @@ export function ComposeEmailDialog({
           </div>
           <p className="text-xs text-muted-foreground">The AI fills Subject and Message below, replacing what is there. Read and edit it before sending.</p>
           {aiError ? <Notice tone="error">{aiError}</Notice> : null}
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`${ids}-deal`} className={LABEL}>
+            Deal
+          </label>
+          <DealField id={`${ids}-deal`} contactId={contactId} value={dealId} onChange={setDealId} keep={!!setup.pipelineItemId} className="h-9 w-full min-w-0 rounded-md border border-input bg-white px-2.5 text-sm text-slate-900 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60" testId="compose-deal" />
         </div>
 
         <div className="flex flex-col gap-1.5">
