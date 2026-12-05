@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeNotInTop, activityLine, buildSections, cleanChoices, cleanReview, hasChoices, includesLine, parseEdited, pickTop, reviewAnswered, sentSections, type ReportData, type ReportDeal } from "./report-sections";
+import { activeNotInTop, activityLine, applySectionState, buildSections, cleanChoices, cleanReview, hasChoices, includesLine, parseEdited, pickTop, reviewAnswered, sentSections, type ReportData, type ReportDeal } from "./report-sections";
 import { reportDeals } from "./report-deals";
 
 const deal = (id: string, position: number, lastActivity: string, activity: string[] = [], stage = `Stage ${position}`): ReportDeal => ({ id, name: `Deal ${id}`, stage, position, lastActivity, status: "Nothing waiting", next: `Next for ${id}, Nov 9`, activity });
@@ -202,5 +202,21 @@ describe("Weekly review (push D)", () => {
     expect(reviewAnswered({ well: "a", slipped: "", focus: "c" })).toBe(2);
     expect(reviewAnswered(null)).toBe(0);
     expect(cleanChoices({ include: { review: false } })).toEqual({ include: { review: false } });
+  });
+});
+
+describe("Apply to all partners (Bram, 2026-12-04): one section's choice copied to another partner's copy", () => {
+  it("copies the section's box against that partner's own standing choice", () => {
+    // Unticked for a partner who gets the section: kept as left out. For a partner who never gets it: nothing to keep.
+    expect(applySectionState({}, "tomorrow", { included: false }, true)).toEqual({ include: { tomorrow: false } });
+    expect(applySectionState({}, "tomorrow", { included: false }, false)).toEqual({});
+    // Ticked again: the earlier choice goes.
+    expect(applySectionState({ include: { tomorrow: false } }, "tomorrow", { included: true }, true)).toEqual({});
+  });
+  it("copies what Show or hide left out, and leaves the section's box and the other sections as they were", () => {
+    const before = { include: { jobs: false }, hidden: { jobs: ["j1"], acquisition: ["old"] } };
+    expect(applySectionState(before, "acquisition", { hidden: ["a", "b"] }, false)).toEqual({ include: { jobs: false }, hidden: { jobs: ["j1"], acquisition: ["a", "b"] } });
+    // Everything shown again: that section's list goes.
+    expect(applySectionState(before, "acquisition", { hidden: [] }, false)).toEqual({ include: { jobs: false }, hidden: { jobs: ["j1"] } });
   });
 });

@@ -194,7 +194,7 @@ const shot = async (page, name) => {
     // Release 4 (2026-11-16): the opening, the tracks worked on today, the week, the Monday line.
     assert(jakeText.includes("Hey Jake,") && /ACQUISITION · \d+ DEALS? WORKED ON TODAY/i.test(jakeText) && !/TOP 3 DEALS/i.test(jakeText), `Jake's copy: ${jakeText.slice(0, 500)}`);
     const included = async () => page.$$eval("[data-testid=report-section]", (els) => els.filter((e) => e.getAttribute("data-included") === "1").map((e) => e.getAttribute("data-section")));
-    // Jake, today only: Job search left out, one acquisition pick hidden (Change), the Monday line rewritten (Edit).
+    // Jake, today only: Job search left out, one acquisition pick hidden (Show or hide deals), the Monday line rewritten (Edit).
     const sec = (k) => page.locator(`[data-testid=report-section][data-section=${k}]`);
     await sec("jobs").getByTestId("section-include").uncheck();
     await sec("acquisition").getByTestId("section-change").click();

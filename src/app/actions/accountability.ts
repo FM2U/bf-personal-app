@@ -13,7 +13,7 @@ import { replyTaskText } from "@/lib/gmail-replies";
 import { TODO_MAX_LENGTH } from "@/lib/work/questions";
 import { nextTodoPosition } from "@/lib/work/todos";
 import { reasonsPrompt, validateReasonsReply, type ReasonDraft } from "@/lib/accountability/ask-ai";
-import { cleanChoices, cleanNotes, cleanReview, hasChoices, NOTE_MAX, NOTES_KEY, SECTION_ORDER, SECTION_ORDER_OLD, type ReportChoices, type ReportNotes, type SectionKey, type WeeklyReview } from "@/lib/accountability/report-sections";
+import { applySectionState, buildSections, cleanChoices, cleanNotes, cleanReview, hasChoices, NOTE_MAX, NOTES_KEY, SECTION_ORDER, SECTION_ORDER_OLD, type ReportChoices, type ReportNotes, type SectionKey, type SectionState, type WeeklyReview } from "@/lib/accountability/report-sections";
 import { personHref } from "@/lib/work/people";
 import { countable, isCountKey, owedReasons, type Cadence } from "@/lib/accountability/targets";
 import { loadWeeklyFocus } from "@/lib/work/projects-data";
@@ -335,6 +335,44 @@ export async function saveReportChoices(day: string, contactId: string | null, c
   done();
   const after = copyOf(page, copy.partner.id);
   return { ok: true, html: after?.html ?? page.reportHtml, choices: cleaned };
+}
+
+/**
+ * "Apply to all partners" (Bram, 2026-12-04): one section's choice on one partner's copy (in or left out, what Show
+ * or hide left out, the Top 3 picks) set the same way on the other partners named. A copy already sent never
+ * changes and is passed over. Edits and notes are shared by every copy already. Applies to today only.
+ */
+export async function applySectionToPartners(day: string, section: string, state: SectionState, toIds: string[]): Promise<{ ok: true; applied: string[] } | Fail> {
+  const s = await setup();
+  if (isFail(s)) return s;
+  const { sb, ctx } = s;
+  const row = await ensureEod(sb, ctx, day);
+  if (isFail(row)) return row;
+  if (row.status !== "open") return fail(`Today is already ${row.status}.`);
+  const page = await loadPage(sb, ctx, day);
+  const targets = page.copies.filter((c) => toIds.includes(c.partner.id) && !c.sentAt);
+  if (!targets.length) return fail("No other partner's report can change today.");
+  const key = section as SectionKey;
+  const clean: SectionState = { included: typeof state?.included === "boolean" ? state.included : undefined, hidden: Array.isArray(state?.hidden) ? state.hidden.map(String).slice(0, 100) : undefined, top: Array.isArray(state?.top) ? state.top.map(String) : state?.top === null ? null : undefined };
+  if (clean.included === undefined && !clean.hidden && clean.top === undefined) return fail("Nothing to apply.");
+  const standing = new Map(targets.map((c) => [c.partner.id, buildSections(c.report).find((x) => x.key === key)?.standing]));
+  if ([...standing.values()].every((v) => v === undefined)) return fail("That section is not in today's report.");
+  const applied: string[] = [];
+  const saved = await editEod(sb, ctx.ownerId, day, ({ edits: all }) => {
+    applied.length = 0;
+    for (const c of targets) {
+      const st = standing.get(c.partner.id);
+      if (st === undefined) continue;
+      const next = applySectionState(cleanChoices(all[c.partner.id]), key, clean, st);
+      if (hasChoices(next)) all[c.partner.id] = next;
+      else delete all[c.partner.id];
+      applied.push(c.partner.id);
+    }
+    return { edits: all, patch: { report_html: null, report_edited: false } };
+  });
+  if (!saved.ok) return fail(saved.error);
+  done();
+  return { ok: true, applied };
 }
 
 /**

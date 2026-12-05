@@ -211,6 +211,8 @@ describe("the new daily report: worked on today (release 4, 2026-11-16)", () => 
     const hidden = buildSections({ ...d, choices: { hidden: { jobs: [J1] } } }).find((s) => s.key === "jobs")!;
     expect(hidden.worked).toEqual([]);
     expect(hidden.emptyAfterChange).toBe(true);
+    // 2026-12-04 (Bram): every record hidden reads the track's name alone, never "0 jobs worked on today".
+    expect(hidden.title).toBe("Job search");
   });
 
   it("shows EBITDA, SDE or both on a deal's Size line (Bram, 2026-11-24: within 5% of each other is the same figure)", () => {

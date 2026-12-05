@@ -471,6 +471,33 @@ export function cleanChoices(v: unknown): ReportChoices {
   return out;
 }
 
+/**
+ * One section's choice on one partner's copy today (2026-12-04, "Apply to all partners"), copied to another partner's
+ * copy with applySectionState. Only what was changed is given: `included` after the section's box was ticked or
+ * unticked; `hidden` (and for Top 3 `top`) after Show or hide. So hiding a deal never adds the section to a partner
+ * who does not get it.
+ */
+export type SectionState = { included?: boolean; hidden?: string[]; top?: string[] | null };
+
+/** Another partner's choices with one section set the same way; `standing` is that partner's own standing choice for the section. */
+export function applySectionState(choices: ReportChoices, key: SectionKey, state: SectionState, standing: boolean): ReportChoices {
+  const next: ReportChoices = { ...choices };
+  if (typeof state.included === "boolean") {
+    const include = { ...(choices.include ?? {}) };
+    if (state.included === standing) delete include[key];
+    else include[key] = state.included;
+    next.include = include;
+  }
+  if (state.hidden) {
+    const hidden = { ...(choices.hidden ?? {}) };
+    if (state.hidden.length) hidden[key] = [...new Set(state.hidden)];
+    else delete hidden[key];
+    next.hidden = hidden;
+  }
+  if (key === "top" && state.top !== undefined) next.top = state.top;
+  return cleanChoices(next);
+}
+
 /** Whether a copy sends any of today's notes (a note on a section it includes). */
 export function sendsNotes(d: ReportData): boolean {
   return sentSections(d).some((s) => !!s.note);
@@ -542,6 +569,8 @@ function buildV8Sections(d: ReportData): BuiltSection[] {
     // Layout H (Bram, 2026-11-23): "Acquisition · 4 deals worked on today", the count of records shown.
     const titleOf = (key: "acquisition" | "jobs" | "consulting" | "startup", n: number) => {
       const [track, one, many] = { acquisition: ["Acquisition", "deal", "deals"], jobs: ["Job search", "job", "jobs"], consulting: ["Consulting", "lead", "leads"], startup: ["Startup", "project", "projects"] }[key];
+      // 2026-12-04 (Bram): every record hidden for this partner reads the track's name alone, never "0 deals".
+      if (!n) return track;
       return `${track} · ${n} ${n === 1 ? one : many} worked on today`;
     };
     for (const key of ["acquisition", "jobs", "consulting", "startup"] as const) {

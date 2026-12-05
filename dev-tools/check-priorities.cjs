@@ -490,6 +490,68 @@ const idOf = async (name) => (await one("select id from pipeline_items where nam
     await card.getByTestId("count-tile").first().waitFor();
   });
 
+  await step("Show or hide deals and Apply to all partners (Bram, 2026-12-04): the link reads 'Show or hide deals'; 'Edit Today line' sits clear of its card; every deal hidden reads the track's name alone; a change on one partner's copy asks who else gets it, and Apply sets the other copy the same way without adding the section", async () => {
+    await open("/work/end-of-day");
+    await page.getByTestId("report-view").click();
+    await page.getByTestId("report-preview").waitFor();
+    const sec = page.locator("[data-testid=report-section][data-section=acquisition]");
+    await sec.waitFor();
+    assert((await sec.getByTestId("section-change").innerText()).trim() === "Show or hide deals", "the link does not read Show or hide deals");
+    assert((await page.getByTestId("report-window").innerText()).match(/(^|\n)Change(\n|$)/) === null, "a link still reads Change");
+    // The gap between the bottom of each card and its Edit Today line link.
+    const gaps = await sec.locator("[data-testid=worked-card]").evaluateAll((els) => els.map((el) => Math.round(el.querySelector("[data-testid=today-line-edit]").getBoundingClientRect().top - el.querySelector("table[data-worked]").getBoundingClientRect().bottom)));
+    assert(gaps.length >= 1 && gaps.every((g) => g >= 6 && g <= 14), `the gap above Edit Today line: ${gaps.join(", ")}`);
+    const tabs = await page.locator("[data-testid=report-tab]").evaluateAll((els) => els.map((e) => e.dataset.partner));
+    const title = async () => (await sec.locator("label span").first().innerText()).trim();
+    assert(/^Acquisition · \d+ deals? worked on today$/i.test(await title()), `heading: ${await title()}`);
+    // Hide every deal on the first partner's copy.
+    await sec.getByTestId("section-change").click();
+    const opts = sec.locator("[data-testid=picker-option]");
+    const ids = await opts.evaluateAll((els) => els.map((e) => e.dataset.id));
+    for (let k = 0; k < ids.length; k++) await opts.nth(k).locator("input").uncheck();
+    await until(async () => /^Acquisition$/i.test(await title()), `the heading with every deal hidden: ${await title()}`);
+    // The tick list's title in plain words, and the pipeline card still shows, as the email sends it.
+    assert((await sec.getByTestId("section-picker").innerText()).includes(`Deals shown today · 0 of ${ids.length}`), `the tick list's title: ${(await sec.getByTestId("section-picker").innerText()).slice(0, 80)}`);
+    await until(async () => (await sec.locator("[data-pipeline]").count()) === 1, "the pipeline card does not show with every deal hidden");
+    const edits = async () => (await one("select report_edits from end_of_day order by day desc limit 1")).report_edits || {};
+    const partnerId = async (first) => (await one("select id from contacts where name like $1 order by created_at limit 1", [`${first} %`])).id;
+    if (tabs.length > 1) {
+      const offer = sec.getByTestId("apply-offer");
+      await offer.waitFor();
+      assert((await offer.getByTestId("apply-offer-text").innerText()).trim() === `Changed on ${tabs[0]}'s report only. Apply to:`, `offer: ${await offer.innerText()}`);
+      assert((await offer.getByTestId("apply-offer-one").allInnerTexts()).join("|") === tabs.slice(1).join("|"), "the offer does not name each other partner");
+      assert((await offer.getByTestId("apply-offer-all").count()) === (tabs.length > 2 ? 1 : 0), "All partners shows only with two or more other partners");
+      assert((await offer.getByTestId("apply-offer-close").innerText()).trim() === `${tabs[0]} only`, "no '<partner> only' choice");
+      const otherId = await partnerId(tabs[1]);
+      const before = (await edits())[otherId] || {};
+      await offer.locator(`[data-testid=apply-offer-one][data-partner="${tabs[1]}"]`).click();
+      await until(async () => {
+        const o = (await edits())[otherId];
+        return !!o && !!o.hidden && ids.every((id) => (o.hidden.acquisition || []).includes(id));
+      }, "Apply did not hide the deals on the other partner's copy");
+      const after = (await edits())[otherId];
+      assert(JSON.stringify(after.include || {}) === JSON.stringify(before.include || {}), `Apply changed the other partner's sections: ${JSON.stringify(after)}`);
+      // Everything shown again, applied again: the other copy is as it was.
+      for (let k = 0; k < ids.length; k++) await opts.nth(k).locator("input").check();
+      await sec.getByTestId("apply-offer").locator(`[data-testid=apply-offer-one][data-partner="${tabs[1]}"]`).click();
+      await until(async () => !(((await edits())[otherId] || {}).hidden || {}).acquisition, "Apply did not show the deals again on the other partner's copy");
+      // A section unticked asks too; '<partner> only' closes the row and nothing else changes.
+      await sec.getByTestId("picker-done").click();
+      await sec.getByTestId("section-include").uncheck();
+      await sec.getByTestId("apply-offer").getByTestId("apply-offer-close").click();
+      assert((await sec.getByTestId("apply-offer").count()) === 0, "'<partner> only' did not close the row");
+      await sec.getByTestId("section-include").check();
+      await sec.getByTestId("apply-offer").getByTestId("apply-offer-close").click();
+    } else {
+      for (let k = 0; k < ids.length; k++) await opts.nth(k).locator("input").check();
+      await sec.getByTestId("picker-done").click();
+    }
+    await until(async () => /worked on today$/i.test(await title()), "the deals did not show again");
+    // The last save has landed before the window closes: no section is left out on any copy.
+    await until(async () => Object.entries(await edits()).every(([k, v]) => k.startsWith("_") || !v || !v.include || !("acquisition" in v.include)), "the section's box was not saved as ticked again");
+    await page.getByTestId("report-window-close").click();
+  });
+
   await step("No page showed an error in the browser", async () => {
     assert(errors.length === 0, errors.slice(0, 3).join("\n"));
   });

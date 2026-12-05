@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { saveReportChoices, saveReportNote, saveSectionEdit, saveTodayLine } from "@/app/actions/accountability";
+import { applySectionToPartners, saveReportChoices, saveReportNote, saveSectionEdit, saveTodayLine } from "@/app/actions/accountability";
 import type { PartnerCopy } from "@/lib/accountability/data";
 import { daysLabel } from "@/lib/accountability/partners";
 import { closingHtml, greetingHtml, headerHtml, isLayoutH, noteHtml, sectionBodyHtml, workedHtml, workedPipelineHtml } from "@/lib/accountability/report-email";
@@ -262,7 +262,7 @@ export function ReportWindow({ open, onOpenChange, day, copies, skipped, onPartn
               local={{ onChoices: past.onChoices }}
               meta={
                 <p className="mb-2.5 text-[12.5px] leading-[1.5] text-muted-foreground" data-testid="report-meta">
-                  An earlier day&apos;s report, as it was then. Untick a section, Change, Edit or + Note: everything here goes out with this send only, and that day stays as it is.
+                  An earlier day&apos;s report, as it was then. Untick a section, show or hide items, Edit or + Note: everything here goes out with this send only, and that day stays as it is.
                 </p>
               }
             />
@@ -302,7 +302,7 @@ export function ReportWindow({ open, onOpenChange, day, copies, skipped, onPartn
         </div>
       ) : null}
       {copy ? (
-        <CopyReview key={`${copy.partner.id}:${resetKey}`} day={day} copy={copy} startEditing={!!startEditing} notes={notes} onNotes={setNotes} unsavedRef={unsaved} stale={stale ? (k, kind) => stale(copy.partner.id, k, kind) : undefined} />
+        <CopyReview key={`${copy.partner.id}:${resetKey}`} others={copy.sentAt ? [] : copies.filter((c) => c.partner.id !== copy.partner.id && !c.sentAt).map((c) => ({ id: c.partner.id, first: c.partner.first }))} day={day} copy={copy} startEditing={!!startEditing} notes={notes} onNotes={setNotes} unsavedRef={unsaved} stale={stale ? (k, kind) => stale(copy.partner.id, k, kind) : undefined} />
       ) : general ? (
         <CopyReview
           key={`${general.partner.id}:${resetKey}`}
@@ -331,16 +331,37 @@ export function ReportWindow({ open, onOpenChange, day, copies, skipped, onPartn
 
 const LINK = "text-[12.5px] font-medium text-primary-strong hover:underline";
 
+/** The link that opens a section's tick list (2026-12-04, Bram: "Change" said nothing): named for what the section lists. */
+const SHOW_HIDE_WORD: Partial<Record<SectionKey, string>> = { acquisition: "deals", top: "deals", active: "deals", waiting: "deals", jobs: "jobs", consulting: "leads", startup: "projects" };
+function showHideWord(key: SectionKey, capital = false): string {
+  const w = SHOW_HIDE_WORD[key] ?? "items";
+  return capital ? w[0].toUpperCase() + w.slice(1) : w;
+}
+export function showHideLabel(key: SectionKey): string {
+  return `Show or hide ${showHideWord(key)}`;
+}
+
+/** The other partners whose copy can still change today (not sent yet): the "apply to" choices. */
+export type OtherPartner = { id: string; first: string };
+
 /**
  * One partner's copy: the note, then the email with the controls on each section (or the email as sent).
  * `local` (Send a report, Bram 2026-11-08): the include box, Change, Edit and + Note work the same way, but nothing is
  * saved to the day; the choices stay in the window and go out with that one send. `meta` replaces the line on top.
  */
-export function CopyReview({ day, copy, startEditing, notes, onNotes, unsavedRef, local, meta, stale }: { day: string; copy: PartnerCopy; startEditing: boolean; notes: ReportNotes; onNotes: (n: ReportNotes) => void; unsavedRef: React.RefObject<Unsaved | null>; local?: { onChoices: (c: ReportChoices) => void }; meta?: React.ReactNode; stale?: (section: SectionKey, kind: "edit" | "note") => string | null }) {
+export function CopyReview({ day, copy, startEditing, notes, onNotes, unsavedRef, local, meta, stale, others = [] }: { others?: OtherPartner[]; day: string; copy: PartnerCopy; startEditing: boolean; notes: ReportNotes; onNotes: (n: ReportNotes) => void; unsavedRef: React.RefObject<Unsaved | null>; local?: { onChoices: (c: ReportChoices) => void }; meta?: React.ReactNode; stale?: (section: SectionKey, kind: "edit" | "note") => string | null }) {
   const router = useRouter();
   const p = copy.partner;
   const [choices, setChoices] = useState<ReportChoices>(copy.report.choices ?? {});
   const [picking, setPicking] = useState<SectionKey | null>(null);
+  // "Apply to all partners" (2026-12-04): the section just unticked, ticked or changed with Show or hide on this copy,
+  // and the partners the same choice was already copied to. Asked only when another partner's copy can still change.
+  const [offer, setOffer] = useState<{ key: SectionKey; inc: boolean; items: boolean; applied: string[]; busy: boolean } | null>(null);
+  // `what`: the section's box ("inc") or its Show or hide list ("items"). Both, when both changed while the row shows.
+  const offerFor = (key: SectionKey, what: "inc" | "items") => {
+    if (local || !others.length) return;
+    setOffer((o) => ({ key, inc: what === "inc" || (o?.key === key && o.inc), items: what === "items" || (o?.key === key && o.items), applied: [], busy: false }));
+  };
   const [editing, setEditing] = useState<SectionKey | null>(null);
   const [draft, setDraft] = useState("");
   // The text the Edit box opened with (2026-11-16): only a change from it is saved, so text that changed under an open
@@ -403,17 +424,35 @@ export function CopyReview({ day, copy, startEditing, notes, onNotes, unsavedRef
     if (!on && editing === s.key) setEditing(null);
     if (!on && noting === s.key) setNoting(null);
     save({ ...choices, include: inc });
+    offerFor(s.key, "inc");
   };
   const toggleItem = (s: BuiltSection, id: string) => {
     const hid = new Set(choices.hidden?.[s.key] ?? []);
     if (hid.has(id)) hid.delete(id);
     else hid.add(id);
     save({ ...choices, hidden: { ...(choices.hidden ?? {}), [s.key]: [...hid] } });
+    offerFor(s.key, "items");
   };
   const toggleTop = (s: BuiltSection, id: string) => {
     const now = (s.pick ?? []).filter((x) => x.on).map((x) => x.id);
     const next = now.includes(id) ? now.filter((x) => x !== id) : now.length < TOP_N ? [...now, id] : now;
     save({ ...choices, top: next });
+    offerFor(s.key, "items");
+  };
+  const applyTo = (s: BuiltSection, ids: string[]) => {
+    if (!offer || offer.busy || !ids.length) return;
+    setOffer({ ...offer, busy: true });
+    setError(null);
+    start(async () => {
+      const r = await applySectionToPartners(day, s.key, { included: offer.inc ? s.included : undefined, hidden: offer.items && !s.pick ? (choices.hidden?.[s.key] ?? []) : undefined, top: offer.items && s.pick ? (choices.top ?? null) : undefined }, ids);
+      if (!r.ok) {
+        setError(r.error);
+        setOffer((o) => (o ? { ...o, busy: false } : o));
+        return;
+      }
+      setOffer((o) => (o && o.key === s.key ? { ...o, busy: false, applied: [...new Set([...o.applied, ...r.applied])] } : o));
+      router.refresh();
+    });
   };
   // The Edit box's text to save (2026-11-16): undefined when it did not change since the box opened, null when it is
   // empty or the app's own text (the Edit goes), else the text.
@@ -621,7 +660,7 @@ export function CopyReview({ day, copy, startEditing, notes, onNotes, unsavedRef
                 <span className="ml-auto flex shrink-0 gap-3">
                   {s.choices || s.pick ? (
                     <button type="button" onClick={() => setPicking((k) => (k === s.key ? null : s.key))} className={LINK} aria-expanded={picking === s.key} data-testid="section-change">
-                      Change
+                      {showHideLabel(s.key)}
                     </button>
                   ) : null}
                   {editing !== s.key && !byCard(s) ? (
@@ -647,6 +686,7 @@ export function CopyReview({ day, copy, startEditing, notes, onNotes, unsavedRef
                 </span>
               ) : null}
             </div>
+            {offer?.key === s.key ? <ApplyOffer first={p.first} others={others} applied={offer.applied} busy={offer.busy} onApply={(ids) => applyTo(s, ids)} onClose={() => setOffer(null)} /> : null}
             {picking === s.key && s.included ? <Picker s={s} onToggle={(id) => (s.pick ? toggleTop(s, id) : toggleItem(s, id))} onDone={() => setPicking(null)} /> : null}
             {/* 2026-11-06 (Bram): a note sits first, under the heading and above the section's items. */}
             {noting === s.key && s.included ? (
@@ -682,7 +722,7 @@ export function CopyReview({ day, copy, startEditing, notes, onNotes, unsavedRef
                   <div key={w.id} data-testid="worked-card" data-record={w.id}>
                     <div dangerouslySetInnerHTML={{ __html: workedHtml(w, n + 1) }} />
                     {lineEditing === w.id ? (
-                      <div className="-mt-1 mb-3 grid gap-2 rounded-[10px] border border-input bg-white px-3 py-2.5" data-testid="today-line-editor">
+                      <div className="mt-2 mb-3 grid gap-2 rounded-[10px] border border-input bg-white px-3 py-2.5" data-testid="today-line-editor">
                         <label className="text-[12px] font-medium text-slate-700" htmlFor={`today-line-${w.id}`}>
                           Today line for {w.name}
                         </label>
@@ -712,7 +752,7 @@ export function CopyReview({ day, copy, startEditing, notes, onNotes, unsavedRef
                         </div>
                       </div>
                     ) : (
-                      <div className="-mt-1 mb-2.5 flex justify-end pr-1.5">
+                      <div className="mt-2 mb-1.5 flex justify-end pr-1.5">
                         <button type="button" onClick={() => openLine(w.id, w.today ?? "")} className={LINK} aria-label={`Edit the Today line for ${w.name}`} data-testid="today-line-edit">
                           Edit Today line
                         </button>
@@ -723,13 +763,56 @@ export function CopyReview({ day, copy, startEditing, notes, onNotes, unsavedRef
                 {s.pipeline ? <div dangerouslySetInnerHTML={{ __html: workedPipelineHtml(s) }} /> : null}
               </div>
             ) : (
-              <div className={cn(!s.included && "opacity-[0.38]")} dangerouslySetInnerHTML={{ __html: s.emptyAfterChange && !s.edited ? `<div style="font-size:12.5px;color:#64748b">Nothing shown in this section today. Press Change to show items again, or untick the section.</div>` : sectionBodyHtml(s) }} data-testid="section-body" />
+              <div className={cn(!s.included && "opacity-[0.38]")} dangerouslySetInnerHTML={{ __html: s.emptyAfterChange && !s.edited ? `<div style="font-size:12.5px;color:#64748b">Nothing shown in this section today. Press ${showHideLabel(s.key)} to show them again, or untick the section.</div>${s.kind === "worked" && s.included ? workedPipelineHtml(s) : ""}` : sectionBodyHtml(s) }} data-testid="section-body" />
             )}
           </div>
         ))}
         <div className="mt-3" dangerouslySetInnerHTML={{ __html: closingHtml(copy.report.signName, copy.report.layout === "v8", isLayoutH(copy.report)) }} />
       </div>
     </>
+  );
+}
+
+/**
+ * "Apply to all partners" (Bram, 2026-12-04): shown under a section's heading right after it was unticked, ticked or
+ * changed with Show or hide on one partner's copy. All partners, one partner at a time, or this partner only.
+ */
+const OFFER_BTN = "inline-flex h-[28px] items-center rounded-[7px] border border-input bg-white px-2.5 text-[12.5px] font-medium text-slate-800 hover:bg-slate-50 disabled:cursor-default disabled:opacity-60";
+function ApplyOffer({ first, others, applied, busy, onApply, onClose }: { first: string; others: OtherPartner[]; applied: string[]; busy: boolean; onApply: (ids: string[]) => void; onClose: () => void }) {
+  const left = others.filter((o) => !applied.includes(o.id));
+  const names = (list: OtherPartner[]) => list.map((o) => `${o.first}'s`).join(list.length > 2 ? ", " : " and ");
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[9px] border border-border bg-background px-3.5 py-2" role="status" data-testid="apply-offer">
+      {left.length ? (
+        <>
+          <span className="mr-1 text-[12.5px] text-slate-700" data-testid="apply-offer-text">
+            {applied.length ? `Also on ${names(others.filter((o) => applied.includes(o.id)))} report now. Apply to:` : `Changed on ${first}'s report only. Apply to:`}
+          </span>
+          {others.length > 1 && !applied.length ? (
+            <button type="button" disabled={busy} onClick={() => onApply(left.map((o) => o.id))} className={cn(OFFER_BTN, "border-primary-solid bg-primary-solid text-white hover:bg-primary-solid-hover")} data-testid="apply-offer-all">
+              All partners
+            </button>
+          ) : null}
+          {left.map((o) => (
+            <button key={o.id} type="button" disabled={busy} onClick={() => onApply([o.id])} className={OFFER_BTN} data-testid="apply-offer-one" data-partner={o.first}>
+              {o.first}
+            </button>
+          ))}
+          <button type="button" disabled={busy} onClick={onClose} className={cn(LINK, "ml-1")} data-testid="apply-offer-close">
+            {applied.length ? "Done" : `${first} only`}
+          </button>
+        </>
+      ) : (
+        <>
+          <span className="text-[12.5px] text-slate-700" data-testid="apply-offer-text">
+            {others.length > 1 ? "The same on every partner's report now." : `The same on ${names(others)} report now.`}
+          </span>
+          <button type="button" onClick={onClose} className={cn(LINK, "ml-1")} data-testid="apply-offer-close">
+            Done
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -784,7 +867,7 @@ function Picker({ s, onToggle, onDone }: { s: BuiltSection; onToggle: (id: strin
   return (
     <div className="mb-3 rounded-[9px] border border-border bg-background px-3.5 py-2.5" data-testid="section-picker" data-section={s.key}>
       <div className="mb-1 flex justify-between gap-2 text-[12px] font-semibold text-heading">
-        <span>{top ? `Pick the ${TOP_N} deals that lead the report · ${shown} of ${TOP_N} picked` : `Pick what ${s.title} shows today · ${shown} of ${list.length} shown`}</span>
+        <span>{top ? `Pick the ${TOP_N} deals that lead the report · ${shown} of ${TOP_N} picked` : `${showHideWord(s.key, true)} shown today · ${shown} of ${list.length}`}</span>
         <button type="button" onClick={onDone} className={LINK} data-testid="picker-done">
           Done
         </button>
